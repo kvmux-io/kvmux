@@ -1,7 +1,12 @@
-// kvmux-cli: the core without windows. For now one command, which is also the test of the whole
-// path from login to decoded picture:
+// kvmux-cli: the core without windows. Each command is also a test of one path through it:
 //
 //   kvmux-cli snapshot --url https://kvm.example --password-file p.txt --insecure --out shot.png
+//   kvmux-cli move 0.5 0.5 ...        mouse to the middle of the picture
+//   kvmux-cli click 0.5 0.5 ...       move there, then a left click
+//   kvmux-cli tap e0 e2 4c ...        press keys together (hex HID usages): Ctrl+Alt+Delete
+//   kvmux-cli paste "some text" ...   type text
+//
+// The input commands also take --out, for a picture of the result.
 
 #include "core/cmdline.h"
 #include "core/device.h"
@@ -26,16 +31,22 @@ int main(int argc, char *argv[])
 	QCommandLineParser parser;
 	parser.setApplicationDescription(QStringLiteral("kvmux without windows."));
 	parser.addHelpOption();
-	parser.addPositionalArgument(QStringLiteral("command"), QStringLiteral("snapshot: save one picture of the device's screen."));
+	parser.addPositionalArgument(QStringLiteral("command"), QStringLiteral("snapshot | move X Y | click X Y | tap USAGE... | paste TEXT"));
 	addDeviceOptions(parser);
 	parser.addOptions({
-		{QStringLiteral("out"), QStringLiteral("Picture file to write (default: snapshot.png)."), QStringLiteral("path"), QStringLiteral("snapshot.png")},
+		{QStringLiteral("out"), QStringLiteral("Picture file to write (snapshot: default snapshot.png)."), QStringLiteral("path")},
+		{QStringLiteral("settle"), QStringLiteral("After an input command, wait this long before the picture (default: 800 ms)."), QStringLiteral("ms"), QStringLiteral("800")},
 		{QStringLiteral("frames"), QStringLiteral("Decode this many pictures before saving (default: 30)."), QStringLiteral("n"), QStringLiteral("30")},
 		{QStringLiteral("timeout"), QStringLiteral("Give up after this many seconds (default: 20)."), QStringLiteral("s"), QStringLiteral("20")},
 	});
 	parser.process(app);
 
-	if (parser.positionalArguments().value(0) != QLatin1String("snapshot"))
+	const QStringList arguments = parser.positionalArguments();
+	const QString command = arguments.value(0);
+	const bool isSnapshot = command == QLatin1String("snapshot");
+	const int wantedArguments = command == QLatin1String("move") || command == QLatin1String("click") ? 3
+		: command == QLatin1String("paste") ? 2 : command == QLatin1String("tap") ? -2 : isSnapshot ? 1 : 0;
+	if (!wantedArguments || (wantedArguments > 0 ? arguments.size() != wantedArguments : arguments.size() < -wantedArguments))
 		parser.showHelp(2);
 
 	registerBuiltinDrivers();
@@ -51,7 +62,11 @@ int main(int argc, char *argv[])
 		return 2;
 	}
 
-	const QString outPath = parser.value(QStringLiteral("out"));
+	QString outPath = parser.value(QStringLiteral("out"));
+	if (outPath.isEmpty() && isSnapshot)
+		outPath = QStringLiteral("snapshot.png");
+	const int settle = parser.value(QStringLiteral("settle")).toInt();
+	qint64 inputDoneAt = -1; // input commands: when the input went out
 	const quint64 wantedFrames = qMax(1, parser.value(QStringLiteral("frames")).toInt());
 	VideoDecoder decoder;
 	QElapsedTimer clock;
@@ -62,6 +77,29 @@ int main(int argc, char *argv[])
 		err << clock.elapsed() << " ms: " << QVariant::fromValue(state).toString() << (message.isEmpty() ? "" : ": ") << message << Qt::endl;
 		if (state == Device::State::Failed)
 			QCoreApplication::exit(1);
+		if (state != Device::State::Connected || isSnapshot)
+			return;
+		int inputTime = 0;
+		if (command == QLatin1String("move") || command == QLatin1String("click")) {
+			device->sendMouseMoveAbsolute(arguments.at(1).toDouble(), arguments.at(2).toDouble());
+			if (command == QLatin1String("click")) {
+				QTimer::singleShot(60, device, [device] { device->sendMouseButton(MouseButton::Left, true); });
+				QTimer::singleShot(120, device, [device] { device->sendMouseButton(MouseButton::Left, false); });
+				inputTime = 120;
+			}
+		} else if (command == QLatin1String("tap")) {
+			QList<quint16> usages;
+			for (const QString &argument : arguments.mid(1))
+				usages.append(argument.toUShort(nullptr, 16));
+			device->tapKeys(usages);
+			inputTime = int(usages.size()) * 60;
+		} else {
+			device->pasteText(arguments.at(1));
+			inputTime = 200 + int(arguments.at(1).size()) * 30;
+		}
+		inputDoneAt = clock.elapsed() + inputTime;
+		if (outPath.isEmpty())
+			QTimer::singleShot(inputTime + settle, &app, [] { QCoreApplication::exit(0); });
 	});
 	QObject::connect(device, &Device::videoPacket, &decoder, &VideoDecoder::push, Qt::DirectConnection);
 	QObject::connect(device, &Device::videoReset, &decoder, &VideoDecoder::reset, Qt::DirectConnection);
@@ -70,7 +108,9 @@ int main(int argc, char *argv[])
 		const VideoDecoder::Stats stats = decoder.stats();
 		if (firstFrameAt < 0)
 			firstFrameAt = clock.elapsed();
-		if (stats.frames < wantedFrames)
+		if (outPath.isEmpty())
+			return;
+		if (isSnapshot ? stats.frames < wantedFrames : (inputDoneAt < 0 || clock.elapsed() < inputDoneAt + settle))
 			return;
 		const QImage image = frame.toImage();
 		if (image.isNull() || !image.save(outPath)) {

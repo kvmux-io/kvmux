@@ -7,6 +7,7 @@ qt_add_library(kvmux_core STATIC
 	videoframe.h videoframe.cpp
 	videodecoder.h videodecoder.cpp
 	cmdline.h cmdline.cpp
+	keymap.h keymap.cpp
 	drivers/glkvm/glkvmdevice.h drivers/glkvm/glkvmdevice.cpp
 )
 target_include_directories(kvmux_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/..)

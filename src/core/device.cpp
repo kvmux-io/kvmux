@@ -1,5 +1,7 @@
 #include "core/device.h"
 
+#include <QTimer>
+
 namespace kvmux {
 
 Device::Device(const DeviceConfig &config, QObject *parent) : QObject(parent), m_config(config) {}
@@ -15,6 +17,21 @@ void Device::sendMouseButton(MouseButton, bool) {}
 void Device::sendMouseWheel(int, int) {}
 void Device::pasteText(const QString &) {}
 void Device::selectPort(const QString &) {}
+
+void Device::tapKeys(const QList<quint16> &hidUsages)
+{
+	// A pause between the events: a machine can miss a modifier that arrives with its key.
+	const int step = 30;
+	int at = 0;
+	for (quint16 usage : hidUsages) {
+		QTimer::singleShot(at, this, [this, usage] { sendKey(usage, true); });
+		at += step;
+	}
+	for (auto usage = hidUsages.crbegin(); usage != hidUsages.crend(); ++usage) {
+		QTimer::singleShot(at, this, [this, key = *usage] { sendKey(key, false); });
+		at += step;
+	}
+}
 
 void Device::setState(State state, const QString &message)
 {

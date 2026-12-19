@@ -1,10 +1,15 @@
 @echo off
 rem Configures and builds kvmux with MSVC, from any prompt.
-rem Qt: set KVMUX_QT_DIR to another kit to override. CMake and Ninja: the ones Qt's installer ships.
+rem Needs KVMUX_QT_DIR: the Qt kit to build against, for example C:\Qt\6.x.y\msvc2022_64.
+rem CMake and Ninja: from PATH, or else the ones Qt's installer puts under <Qt>\Tools.
 setlocal
-if not defined KVMUX_QT_DIR set "KVMUX_QT_DIR=C:\Qt\6.x.y\msvc2022_64"
+if not defined KVMUX_QT_DIR (
+	echo Set KVMUX_QT_DIR to your Qt kit, for example C:\Qt\6.x.y\msvc2022_64
+	exit /b 1
+)
 for %%I in ("%KVMUX_QT_DIR%\..\..") do set "QT_ROOT=%%~fI"
-set "PATH=%QT_ROOT%\Tools\CMake_64\bin;%QT_ROOT%\Tools\Ninja;%PATH%"
+where cmake >nul 2>nul || set "PATH=%QT_ROOT%\Tools\CMake_64\bin;%PATH%"
+where ninja >nul 2>nul || set "PATH=%QT_ROOT%\Tools\Ninja;%PATH%"
 
 if not defined VSCMD_VER (
 	for /f "usebackq delims=" %%I in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath`) do set "VS_DIR=%%I"

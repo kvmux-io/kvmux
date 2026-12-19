@@ -1,13 +1,15 @@
 #include "sessionwindow.h"
 
-#include <QKeyEvent>
+#include "videoview.h"
+
+#include "core/keymap.h"
+
+#include <QClipboard>
+#include <QGuiApplication>
 #include <QLabel>
+#include <QMenuBar>
 #include <QStatusBar>
 #include <QTimer>
-#include <QVideoFrame>
-#include <QVideoFrameFormat>
-#include <QVideoSink>
-#include <QVideoWidget>
 
 using namespace kvmux;
 
@@ -15,19 +17,22 @@ SessionWindow::SessionWindow(Device *device, QWidget *parent) : QMainWindow(pare
 {
 	device->setParent(this);
 	setWindowTitle(QStringLiteral("%1 - kvmux").arg(device->config().name));
-	resize(1280, 760);
+	resize(1280, 780);
 
-	m_video = new QVideoWidget(this);
-	m_video->setAspectRatioMode(Qt::KeepAspectRatio);
-	setCentralWidget(m_video);
+	m_view = new VideoView(device, this);
+	setCentralWidget(m_view);
+	m_view->setFocus();
+	connect(m_view, &VideoView::fullScreenToggleRequested, this, &SessionWindow::toggleFullScreen);
+	connect(m_view, &VideoView::pasteRequested, this, &SessionWindow::pasteClipboard);
 
 	m_status = new QLabel(this);
 	statusBar()->addWidget(m_status, 1);
+	buildMenus();
 
 	// Packets go straight to the decoder's queue; pictures come back coalesced.
 	connect(device, &Device::videoPacket, &m_decoder, &VideoDecoder::push, Qt::DirectConnection);
 	connect(device, &Device::videoReset, &m_decoder, &VideoDecoder::reset, Qt::DirectConnection);
-	connect(&m_decoder, &VideoDecoder::frameReady, this, &SessionWindow::showFrame);
+	connect(&m_decoder, &VideoDecoder::frameReady, this, [this] { m_view->showFrame(m_decoder.latestFrame()); });
 	connect(device, &Device::stateChanged, this, &SessionWindow::updateStatus);
 
 	auto *timer = new QTimer(this);
@@ -40,31 +45,45 @@ SessionWindow::SessionWindow(Device *device, QWidget *parent) : QMainWindow(pare
 	device->open();
 }
 
-// Hands the newest picture to Qt's video sink, which converts and scales it on the GPU.
-void SessionWindow::showFrame()
+void SessionWindow::buildMenus()
 {
-	const VideoFrame frame = m_decoder.latestFrame();
-	if (!frame.isValid() || frame.layout() == VideoFrame::Layout::Invalid)
-		return;
-	m_pictureSize = QSize(frame.width(), frame.height());
+	// No "&" accelerators: Alt belongs to the device.
+	QMenu *view = menuBar()->addMenu(tr("View"));
+	QAction *fullScreen = view->addAction(tr("Full Screen"), this, &SessionWindow::toggleFullScreen);
+	fullScreen->setShortcut(QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_Return));
 
-	QVideoFrameFormat format(m_pictureSize, frame.layout() == VideoFrame::Layout::NV12 ? QVideoFrameFormat::Format_NV12
-																						: QVideoFrameFormat::Format_YUV420P);
-	format.setColorSpace(QVideoFrameFormat::ColorSpace_BT709);
-	format.setColorRange(frame.fullRange() ? QVideoFrameFormat::ColorRange_Full : QVideoFrameFormat::ColorRange_Video);
-	QVideoFrame target(format);
-	if (!target.map(QVideoFrame::WriteOnly))
-		return;
-	for (int plane = 0; plane < frame.planeCount() && plane < target.planeCount(); ++plane) {
-		const uchar *from = frame.plane(plane);
-		uchar *to = target.bits(plane);
-		const int fromStride = frame.stride(plane), toStride = target.bytesPerLine(plane);
-		const int bytes = qMin(fromStride, toStride);
-		for (int row = 0; row < frame.planeHeight(plane); ++row)
-			memcpy(to + qsizetype(row) * toStride, from + qsizetype(row) * fromStride, size_t(bytes));
+	QMenu *keys = menuBar()->addMenu(tr("Keys"));
+	QAction *paste = keys->addAction(tr("Paste Clipboard Text"), this, &SessionWindow::pasteClipboard);
+	paste->setShortcut(QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_V));
+	keys->addSeparator();
+
+	// The combinations this computer keeps for itself, or that are awkward to press.
+	const struct {
+		const char *title;
+		QList<quint16> usages;
+	} combinations[] = {
+		{QT_TR_NOOP("Ctrl+Alt+Delete"), {Hid::LeftCtrl, Hid::LeftAlt, Hid::Delete}},
+		{QT_TR_NOOP("Alt+Tab"), {Hid::LeftAlt, Hid::Tab}},
+		{QT_TR_NOOP("Alt+F4"), {Hid::LeftAlt, Hid::F4}},
+		{QT_TR_NOOP("Windows / Command Key"), {Hid::LeftMeta}},
+		{QT_TR_NOOP("Ctrl+Escape"), {Hid::LeftCtrl, Hid::Escape}},
+		{QT_TR_NOOP("Print Screen"), {Hid::PrintScreen}},
+		{QT_TR_NOOP("Ctrl+Alt+F1"), {Hid::LeftCtrl, Hid::LeftAlt, Hid::F1}},
+	};
+	for (const auto &combination : combinations) {
+		const QList<quint16> usages = combination.usages;
+		keys->addAction(tr(combination.title), this, [this, usages] { m_device->tapKeys(usages); });
 	}
-	target.unmap();
-	m_video->videoSink()->setVideoFrame(target);
+}
+
+void SessionWindow::pasteClipboard()
+{
+	const QString text = QGuiApplication::clipboard()->text();
+	if (text.isEmpty())
+		return;
+	m_view->releaseAllKeys();
+	m_device->pasteText(text);
+	statusBar()->showMessage(tr("Typing %n character(s) on the device", nullptr, int(text.size())), 3000);
 }
 
 void SessionWindow::updateStatus()
@@ -81,9 +100,10 @@ void SessionWindow::updateStatus()
 
 	const VideoDecoder::Stats stats = m_decoder.stats();
 	const qint64 elapsed = m_statusClock.restart();
-	if (m_device->state() == Device::State::Connected && m_pictureSize.isValid() && elapsed > 0) {
+	const QSize picture = m_view->pictureSize();
+	if (m_device->state() == Device::State::Connected && picture.isValid() && elapsed > 0) {
 		const double rate = (stats.frames - m_lastFrames) * 1000.0 / elapsed;
-		text += QStringLiteral("   %1x%2   %3 fps   %4").arg(m_pictureSize.width()).arg(m_pictureSize.height())
+		text += QStringLiteral("   %1x%2   %3 fps   %4").arg(picture.width()).arg(picture.height())
 					.arg(rate, 0, 'f', 0).arg(m_decoder.decoderName());
 		if (stats.dropped || stats.errors)
 			text += tr("   dropped %1, errors %2").arg(stats.dropped).arg(stats.errors);
@@ -94,21 +114,12 @@ void SessionWindow::updateStatus()
 
 void SessionWindow::toggleFullScreen()
 {
-	if (isFullScreen()) {
-		showNormal();
-		statusBar()->show();
-	} else {
-		statusBar()->hide();
+	const bool entering = !isFullScreen();
+	menuBar()->setVisible(!entering);
+	statusBar()->setVisible(!entering);
+	if (entering)
 		showFullScreen();
-	}
-}
-
-void SessionWindow::keyPressEvent(QKeyEvent *event)
-{
-	// Until keys go to the device, F11 is ours.
-	if (event->key() == Qt::Key_F11) {
-		toggleFullScreen();
-		return;
-	}
-	QMainWindow::keyPressEvent(event);
+	else
+		showNormal();
+	m_view->setFocus();
 }

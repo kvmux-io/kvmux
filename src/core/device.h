@@ -45,6 +45,10 @@ public:
 	virtual void pasteText(const QString &text);
 	virtual void selectPort(const QString &portId);
 
+	// Presses the keys in order, then releases them in reverse: a combination such as
+	// Ctrl+Alt+Delete, or a single key. Returns at once; the events go out over the next moments.
+	void tapKeys(const QList<quint16> &hidUsages);
+
 signals:
 	void stateChanged(kvmux::Device::State state, const QString &message);
 	void videoPacket(const kvmux::VideoPacket &packet);
