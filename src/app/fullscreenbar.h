@@ -21,8 +21,9 @@ public:
 	void setEdge(Qt::Edge edge);
 	Qt::Edge edge() const { return m_edge; }
 
-	// Tell it where the pointer is, in the owner's coordinates. It shows itself when the pointer
-	// rests on its edge, and hides again a moment after the pointer has left it.
+	// Tell it where the pointer is, in the owner's coordinates. It shows itself, centred on its
+	// edge, when the pointer rests anywhere on that edge, and hides again a moment after the
+	// pointer has left it.
 	void pointerAt(const QPointF &position);
 	void dismiss();
 
@@ -38,4 +39,5 @@ private:
 	Qt::Edge m_edge = Qt::TopEdge;
 	QTimer m_dwell; // the pointer must rest on the edge this long: screens have menus up there
 	QTimer m_hide;
+	int m_idleTicks = 0; // checks in a row with the pointer away from the bar and the edge
 };

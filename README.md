@@ -60,8 +60,8 @@ In a device's window, while the picture has the focus, every key and the mouse g
 | Keys menu | Combinations such as Ctrl+Alt+Delete; whether the Windows key and Alt+Tab go to the device (Windows only so far) |
 | View menu | Small local pointer; which screen edge the full-screen bar uses |
 
-In full screen, rest the pointer on the middle of the top edge for a bar with the Keys menu and
-Exit Full Screen.
+In full screen, rest the pointer on the top edge for a bar with the Keys menu and Exit Full
+Screen.
 
 `kvmux-cli` does the same without windows, on the same saved devices:
 

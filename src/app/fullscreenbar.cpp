@@ -4,8 +4,11 @@
 #include <QCursor>
 #include <QHBoxLayout>
 #include <QLabel>
+#include <QLoggingCategory>
 #include <QMenu>
 #include <QToolButton>
+
+Q_LOGGING_CATEGORY(lcBar, "kvmux.bar", QtWarningMsg)
 
 FullScreenBar::FullScreenBar(const QString &title, QMenu *keysMenu, QWidget *owner)
 	: QWidget(owner, Qt::Tool | Qt::FramelessWindowHint | Qt::WindowStaysOnTopHint | Qt::WindowDoesNotAcceptFocus),
@@ -40,7 +43,7 @@ FullScreenBar::FullScreenBar(const QString &title, QMenu *keysMenu, QWidget *own
 	m_dwell.setSingleShot(true);
 	m_dwell.setInterval(350);
 	connect(&m_dwell, &QTimer::timeout, this, &FullScreenBar::reveal);
-	m_hide.setInterval(400);
+	m_hide.setInterval(250);
 	connect(&m_hide, &QTimer::timeout, this, &FullScreenBar::checkHide);
 }
 
@@ -53,13 +56,10 @@ void FullScreenBar::setEdge(Qt::Edge edge)
 
 bool FullScreenBar::pointerOnEdge(const QPointF &position) const
 {
-	const int reach = 2; // pixels from the edge
-	// Only the middle third: corners belong to the remote screen's own menus and buttons.
+	// Anywhere along the edge: people look for the way out in a corner as often as in the middle.
+	// The bar itself is small and centred, so it covers little of what the device shows there.
+	const int reach = 3; // pixels from the edge
 	const QRectF area = m_owner->rect();
-	const bool horizontal = m_edge == Qt::TopEdge || m_edge == Qt::BottomEdge;
-	const double along = horizontal ? (position.x() - area.left()) / area.width() : (position.y() - area.top()) / area.height();
-	if (along < 1.0 / 3 || along > 2.0 / 3)
-		return false;
 	switch (m_edge) {
 	case Qt::TopEdge: return position.y() <= area.top() + reach;
 	case Qt::BottomEdge: return position.y() >= area.bottom() - reach;
@@ -71,6 +71,7 @@ bool FullScreenBar::pointerOnEdge(const QPointF &position) const
 
 void FullScreenBar::pointerAt(const QPointF &position)
 {
+	qCDebug(lcBar) << "pointer" << position << "owner" << m_owner->rect() << "on edge" << pointerOnEdge(position) << "visible" << isVisible();
 	if (isVisible())
 		return;
 	if (!pointerOnEdge(position))
@@ -90,18 +91,27 @@ void FullScreenBar::reveal()
 	case Qt::LeftEdge: corner = QPoint(screen.left(), screen.center().y() - height() / 2); break;
 	case Qt::RightEdge: corner = QPoint(screen.right() - width() + 1, screen.center().y() - height() / 2); break;
 	}
+	qCDebug(lcBar) << "reveal at" << corner << size();
 	move(corner);
 	show();
 	raise();
+	m_idleTicks = 0;
 	m_hide.start();
 }
 
 void FullScreenBar::checkHide()
 {
-	// Stay while the pointer is on the bar, or in a menu opened from it.
-	if (geometry().adjusted(-8, -8, 8, 8).contains(QCursor::pos()) || QApplication::activePopupWidget())
+	// Stay while the pointer is on the bar, in a menu opened from it, or still on the edge that
+	// called it (the bar is centred; the pointer may be far along the edge). After that, linger:
+	// the pointer needs time to travel to the bar.
+	const QPoint pointer = QCursor::pos();
+	if (geometry().adjusted(-8, -8, 8, 8).contains(pointer) || QApplication::activePopupWidget()
+		|| pointerOnEdge(m_owner->mapFromGlobal(pointer))) {
+		m_idleTicks = 0;
 		return;
-	dismiss();
+	}
+	if (++m_idleTicks >= 6) // 1.5 s
+		dismiss();
 }
 
 void FullScreenBar::dismiss()
