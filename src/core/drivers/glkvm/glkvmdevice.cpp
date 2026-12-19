@@ -1,0 +1,313 @@
+#include "core/drivers/glkvm/glkvmdevice.h"
+
+#include <QJsonDocument>
+#include <QLoggingCategory>
+#include <QNetworkAccessManager>
+#include <QNetworkReply>
+#include <QUrlQuery>
+#include <QWebSocket>
+
+Q_LOGGING_CATEGORY(lcGlkvm, "kvmux.glkvm")
+
+namespace kvmux {
+
+namespace {
+
+const QByteArray kHeartbeat(1, '\0');
+
+QString buttonName(MouseButton button)
+{
+	switch (button) {
+	case MouseButton::Left: return QStringLiteral("left");
+	case MouseButton::Right: return QStringLiteral("right");
+	case MouseButton::Middle: return QStringLiteral("middle");
+	case MouseButton::Back: return QStringLiteral("up");
+	case MouseButton::Forward: return QStringLiteral("down");
+	}
+	return {};
+}
+
+} // namespace
+
+GlkvmDevice::GlkvmDevice(const DeviceConfig &config, QObject *parent)
+	: Device(config, parent), m_network(new QNetworkAccessManager(this))
+{
+	m_heartbeat.setInterval(1000);
+	connect(&m_heartbeat, &QTimer::timeout, this, [this] {
+		for (QWebSocket *socket : {m_session, m_media}) {
+			if (socket && socket->state() == QAbstractSocket::ConnectedState)
+				socket->sendBinaryMessage(kHeartbeat);
+		}
+	});
+}
+
+GlkvmDevice::~GlkvmDevice()
+{
+	close();
+}
+
+Capabilities GlkvmDevice::capabilities() const
+{
+	return Capability::Video | Capability::Keyboard | Capability::MouseAbsolute | Capability::MouseRelative
+		| Capability::PasteText;
+}
+
+QUrl GlkvmDevice::apiUrl(const QString &path, bool webSocket) const
+{
+	QUrl url = config().url;
+	const bool secure = url.scheme() != QLatin1String("http");
+	if (webSocket)
+		url.setScheme(secure ? QStringLiteral("wss") : QStringLiteral("ws"));
+	const int query = path.indexOf(QLatin1Char('?'));
+	url.setPath(query < 0 ? path : path.left(query));
+	url.setQuery(query < 0 ? QString() : path.mid(query + 1));
+	return url;
+}
+
+void GlkvmDevice::allowSelfSigned(QNetworkReply *reply)
+{
+	if (!config().verifyTls)
+		connect(reply, &QNetworkReply::sslErrors, reply, [reply] { reply->ignoreSslErrors(); });
+}
+
+void GlkvmDevice::fail(const QString &message)
+{
+	qCWarning(lcGlkvm).noquote() << config().name << message;
+	m_heartbeat.stop();
+	for (QWebSocket **socket : {&m_session, &m_media}) {
+		if (*socket) {
+			(*socket)->disconnect(this);
+			(*socket)->abort();
+			(*socket)->deleteLater();
+			*socket = nullptr;
+		}
+	}
+	setState(State::Failed, message);
+}
+
+void GlkvmDevice::open()
+{
+	if (state() == State::Connecting || state() == State::Connected)
+		return;
+	setState(State::Connecting, tr("Logging in"));
+
+	QNetworkRequest request(apiUrl(QStringLiteral("/api/auth/login")));
+	request.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/x-www-form-urlencoded"));
+	request.setTransferTimeout(10000);
+	QUrlQuery form;
+	form.addQueryItem(QStringLiteral("user"), QString::fromUtf8(QUrl::toPercentEncoding(config().user)));
+	form.addQueryItem(QStringLiteral("passwd"), QString::fromUtf8(QUrl::toPercentEncoding(config().password)));
+	QNetworkReply *reply = m_network->post(request, form.query(QUrl::FullyEncoded).toUtf8());
+	allowSelfSigned(reply);
+	connect(reply, &QNetworkReply::finished, this, [this, reply] { onLoginFinished(reply); });
+}
+
+void GlkvmDevice::onLoginFinished(QNetworkReply *reply)
+{
+	reply->deleteLater();
+	if (state() != State::Connecting)
+		return; // closed meanwhile
+	const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+	if (status == 403) {
+		fail(tr("Wrong user name or password"));
+		return;
+	}
+	if (reply->error() != QNetworkReply::NoError) {
+		fail(tr("Login failed: %1").arg(reply->errorString()));
+		return;
+	}
+	const QJsonObject result = QJsonDocument::fromJson(reply->readAll()).object().value(QLatin1String("result")).toObject();
+	m_token = result.value(QLatin1String("token")).toString().toUtf8();
+	if (m_token.isEmpty()) {
+		fail(tr("Login gave no token"));
+		return;
+	}
+
+	setState(State::Connecting, tr("Opening the session"));
+	m_session = openSocket(QStringLiteral("/api/ws?stream=1"));
+	connect(m_session, &QWebSocket::connected, this, [this] {
+		m_heartbeat.start();
+		setState(State::Connected);
+		if (m_videoWanted)
+			openMedia();
+	});
+	connect(m_session, &QWebSocket::disconnected, this, [this] {
+		if (state() == State::Connected || state() == State::Connecting)
+			fail(tr("The device closed the session"));
+	});
+}
+
+QWebSocket *GlkvmDevice::openSocket(const QString &path)
+{
+	auto *socket = new QWebSocket(QString(), QWebSocketProtocol::VersionLatest, this);
+	if (!config().verifyTls)
+		connect(socket, &QWebSocket::sslErrors, socket, [socket] { socket->ignoreSslErrors(); });
+	connect(socket, &QWebSocket::errorOccurred, this, [this, socket, path](QAbstractSocket::SocketError) {
+		// Read the text first: fail() deletes the sockets.
+		const QString message = tr("%1: %2").arg(path.section(QLatin1Char('?'), 0, 0), socket->errorString());
+		fail(message);
+	});
+	QNetworkRequest request(apiUrl(path, true));
+	request.setRawHeader("Cookie", "auth_token=" + m_token);
+	socket->open(request);
+	return socket;
+}
+
+void GlkvmDevice::close()
+{
+	m_videoWanted = false;
+	m_heartbeat.stop();
+	for (QWebSocket **socket : {&m_session, &m_media}) {
+		if (*socket) {
+			(*socket)->disconnect(this);
+			(*socket)->close();
+			(*socket)->deleteLater();
+			*socket = nullptr;
+		}
+	}
+	m_token.clear();
+	setState(State::Disconnected);
+}
+
+void GlkvmDevice::startVideo()
+{
+	m_videoWanted = true;
+	if (state() == State::Connected && !m_media)
+		openMedia();
+}
+
+void GlkvmDevice::stopVideo()
+{
+	m_videoWanted = false;
+	if (m_media) {
+		m_media->disconnect(this);
+		m_media->close();
+		m_media->deleteLater();
+		m_media = nullptr;
+	}
+}
+
+void GlkvmDevice::openMedia()
+{
+	m_media = openSocket(QStringLiteral("/api/media/ws"));
+	connect(m_media, &QWebSocket::textMessageReceived, this, &GlkvmDevice::onMediaText);
+	connect(m_media, &QWebSocket::binaryMessageReceived, this, &GlkvmDevice::onMediaBinary);
+	connect(m_media, &QWebSocket::disconnected, this, [this] {
+		if (m_videoWanted && state() == State::Connected)
+			fail(tr("The device closed the video stream"));
+	});
+}
+
+void GlkvmDevice::onMediaText(const QString &message)
+{
+	const QJsonObject object = QJsonDocument::fromJson(message.toUtf8()).object();
+	if (object.value(QLatin1String("event_type")).toString() != QLatin1String("media"))
+		return;
+	// Sent at the start, and again whenever the picture changes: a new stream begins.
+	const QJsonObject video = object.value(QLatin1String("event")).toObject().value(QLatin1String("video")).toObject();
+	qCInfo(lcGlkvm).noquote() << config().name << "offers video" << QJsonDocument(video).toJson(QJsonDocument::Compact);
+	if (!video.contains(QLatin1String("h264"))) {
+		fail(tr("The device offers no H.264 stream"));
+		return;
+	}
+	emit videoReset();
+	const QJsonObject start{{QStringLiteral("event_type"), QStringLiteral("start")},
+		{QStringLiteral("event"), QJsonObject{{QStringLiteral("type"), QStringLiteral("video")}, {QStringLiteral("format"), QStringLiteral("h264")}}}};
+	m_media->sendTextMessage(QString::fromUtf8(QJsonDocument(start).toJson(QJsonDocument::Compact)));
+}
+
+void GlkvmDevice::onMediaBinary(const QByteArray &message)
+{
+	// [1, keyframe, payload...] is video; [255] answers the heartbeat.
+	if (message.size() < 3 || message.at(0) != 1)
+		return;
+	VideoPacket packet;
+	packet.codec = Codec::H264;
+	packet.keyframe = message.at(1) != 0;
+	packet.data = message.mid(2);
+	emit videoPacket(packet);
+}
+
+void GlkvmDevice::sendEvent(const QString &type, const QJsonObject &event)
+{
+	if (!m_session || m_session->state() != QAbstractSocket::ConnectedState)
+		return;
+	const QJsonObject message{{QStringLiteral("event_type"), type}, {QStringLiteral("event"), event}};
+	m_session->sendTextMessage(QString::fromUtf8(QJsonDocument(message).toJson(QJsonDocument::Compact)));
+}
+
+void GlkvmDevice::sendKey(quint16 hidUsage, bool down)
+{
+	const QString key = keyName(hidUsage);
+	if (!key.isEmpty())
+		sendEvent(QStringLiteral("key"), {{QStringLiteral("key"), key}, {QStringLiteral("state"), down}});
+}
+
+void GlkvmDevice::sendMouseMoveAbsolute(double x, double y)
+{
+	// kvmd's absolute range is a signed 16-bit square, whatever the picture's size.
+	const auto scaled = [](double value) { return qBound(-32768, qRound(value * 65535.0) - 32768, 32767); };
+	sendEvent(QStringLiteral("mouse_move"),
+		{{QStringLiteral("to"), QJsonObject{{QStringLiteral("x"), scaled(x)}, {QStringLiteral("y"), scaled(y)}}}});
+}
+
+void GlkvmDevice::sendMouseMoveRelative(int dx, int dy)
+{
+	sendEvent(QStringLiteral("mouse_relative"),
+		{{QStringLiteral("delta"), QJsonObject{{QStringLiteral("x"), qBound(-127, dx, 127)}, {QStringLiteral("y"), qBound(-127, dy, 127)}}}});
+}
+
+void GlkvmDevice::sendMouseButton(MouseButton button, bool down)
+{
+	sendEvent(QStringLiteral("mouse_button"), {{QStringLiteral("button"), buttonName(button)}, {QStringLiteral("state"), down}});
+}
+
+void GlkvmDevice::sendMouseWheel(int dx, int dy)
+{
+	sendEvent(QStringLiteral("mouse_wheel"),
+		{{QStringLiteral("delta"), QJsonObject{{QStringLiteral("x"), qBound(-127, dx, 127)}, {QStringLiteral("y"), qBound(-127, dy, 127)}}}});
+}
+
+void GlkvmDevice::pasteText(const QString &text)
+{
+	if (state() != State::Connected || text.isEmpty())
+		return;
+	// kvmd types the text itself, as key presses, with its own keymap.
+	QNetworkRequest request(apiUrl(QStringLiteral("/api/hid/print?limit=0")));
+	request.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("text/plain; charset=utf-8"));
+	request.setRawHeader("Cookie", "auth_token=" + m_token);
+	QNetworkReply *reply = m_network->post(request, text.toUtf8());
+	allowSelfSigned(reply);
+	connect(reply, &QNetworkReply::finished, reply, &QObject::deleteLater);
+}
+
+QString GlkvmDevice::keyName(quint16 usage)
+{
+	// USB HID keyboard page -> KeyboardEvent.code, from 0x28 to 0x65 in usage order.
+	static const char *const named[] = {
+		"Enter", "Escape", "Backspace", "Tab", "Space", "Minus", "Equal", "BracketLeft", "BracketRight", "Backslash",
+		"IntlHash", "Semicolon", "Quote", "Backquote", "Comma", "Period", "Slash", "CapsLock",
+		"F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9", "F10", "F11", "F12",
+		"PrintScreen", "ScrollLock", "Pause", "Insert", "Home", "PageUp", "Delete", "End", "PageDown",
+		"ArrowRight", "ArrowLeft", "ArrowDown", "ArrowUp", "NumLock",
+		"NumpadDivide", "NumpadMultiply", "NumpadSubtract", "NumpadAdd", "NumpadEnter",
+		"Numpad1", "Numpad2", "Numpad3", "Numpad4", "Numpad5", "Numpad6", "Numpad7", "Numpad8", "Numpad9", "Numpad0",
+		"NumpadDecimal", "IntlBackslash", "ContextMenu",
+	};
+	static const char *const modifiers[] = {
+		"ControlLeft", "ShiftLeft", "AltLeft", "MetaLeft", "ControlRight", "ShiftRight", "AltRight", "MetaRight",
+	};
+	if (usage >= 0x04 && usage <= 0x1D)
+		return QStringLiteral("Key%1").arg(QChar(u'A' + (usage - 0x04)));
+	if (usage >= 0x1E && usage <= 0x26)
+		return QStringLiteral("Digit%1").arg(usage - 0x1E + 1);
+	if (usage == 0x27)
+		return QStringLiteral("Digit0");
+	if (usage >= 0x28 && usage <= 0x65)
+		return QLatin1String(named[usage - 0x28]);
+	if (usage >= 0xE0 && usage <= 0xE7)
+		return QLatin1String(modifiers[usage - 0xE0]);
+	return {};
+}
+
+} // namespace kvmux

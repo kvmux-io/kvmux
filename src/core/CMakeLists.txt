@@ -1,0 +1,15 @@
+# The headless core: devices, drivers, decoding. No widgets; the GUI, the CLI and (later) the MCP
+# server are front ends on top of it.
+qt_add_library(kvmux_core STATIC
+	types.h
+	device.h device.cpp
+	driverregistry.h driverregistry.cpp
+	videoframe.h videoframe.cpp
+	videodecoder.h videodecoder.cpp
+	cmdline.h cmdline.cpp
+	drivers/glkvm/glkvmdevice.h drivers/glkvm/glkvmdevice.cpp
+)
+target_include_directories(kvmux_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/..)
+target_link_libraries(kvmux_core
+	PUBLIC Qt6::Core Qt6::Gui Qt6::Network Qt6::WebSockets
+	PRIVATE kvmux::ffmpeg)

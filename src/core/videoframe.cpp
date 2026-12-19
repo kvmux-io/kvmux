@@ -1,0 +1,85 @@
+#include "core/videoframe.h"
+
+extern "C" {
+#include <libavutil/frame.h>
+#include <libavutil/pixfmt.h>
+#include <libswscale/swscale.h>
+}
+
+namespace kvmux {
+
+VideoFrame::VideoFrame(std::shared_ptr<AVFrame> frame) : m_frame(std::move(frame)) {}
+
+int VideoFrame::width() const { return m_frame ? m_frame->width : 0; }
+int VideoFrame::height() const { return m_frame ? m_frame->height : 0; }
+
+VideoFrame::Layout VideoFrame::layout() const
+{
+	if (!m_frame)
+		return Layout::Invalid;
+	switch (m_frame->format) {
+	case AV_PIX_FMT_YUV420P:
+	case AV_PIX_FMT_YUVJ420P:
+		return Layout::I420;
+	case AV_PIX_FMT_NV12:
+		return Layout::NV12;
+	default:
+		return Layout::Invalid;
+	}
+}
+
+int VideoFrame::planeCount() const
+{
+	switch (layout()) {
+	case Layout::I420: return 3;
+	case Layout::NV12: return 2;
+	default: return 0;
+	}
+}
+
+const uchar *VideoFrame::plane(int index) const
+{
+	return index >= 0 && index < planeCount() ? m_frame->data[index] : nullptr;
+}
+
+int VideoFrame::stride(int index) const
+{
+	return index >= 0 && index < planeCount() ? m_frame->linesize[index] : 0;
+}
+
+int VideoFrame::planeHeight(int index) const
+{
+	if (index < 0 || index >= planeCount())
+		return 0;
+	return index == 0 ? m_frame->height : (m_frame->height + 1) / 2;
+}
+
+bool VideoFrame::fullRange() const
+{
+	return m_frame && (m_frame->format == AV_PIX_FMT_YUVJ420P || m_frame->color_range == AVCOL_RANGE_JPEG);
+}
+
+QImage VideoFrame::toImage() const
+{
+	if (layout() == Layout::Invalid)
+		return {};
+	const int w = m_frame->width, h = m_frame->height;
+	// The J format is the same memory layout; the range goes in through the colourspace details.
+	const AVPixelFormat source = m_frame->format == AV_PIX_FMT_YUVJ420P ? AV_PIX_FMT_YUV420P
+																		 : static_cast<AVPixelFormat>(m_frame->format);
+	SwsContext *sws = sws_getContext(w, h, source, w, h, AV_PIX_FMT_BGRA, SWS_BILINEAR, nullptr, nullptr, nullptr);
+	if (!sws)
+		return {};
+	// Screens are BT.709; KVM encoders rarely say, and the default (BT.601) shifts the colours.
+	const int *coefficients = sws_getCoefficients(SWS_CS_ITU709);
+	sws_setColorspaceDetails(sws, coefficients, fullRange() ? 1 : 0, coefficients, 1, 0, 1 << 16, 1 << 16);
+
+	QImage image(w, h, QImage::Format_RGB32);
+	uint8_t *target[4] = {image.bits(), nullptr, nullptr, nullptr};
+	int targetStride[4] = {static_cast<int>(image.bytesPerLine()), 0, 0, 0};
+	sws_scale(sws, m_frame->data, m_frame->linesize, 0, h, target, targetStride);
+	sws_freeContext(sws);
+	return image;
+}
+
+} // namespace kvmux

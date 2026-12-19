@@ -1,0 +1,51 @@
+#include "core/cmdline.h"
+
+#include <QCommandLineParser>
+#include <QFile>
+
+namespace kvmux {
+
+void addDeviceOptions(QCommandLineParser &parser)
+{
+	parser.addOptions({
+		{QStringLiteral("driver"), QStringLiteral("Driver name (default: glkvm)."), QStringLiteral("name"), QStringLiteral("glkvm")},
+		{QStringLiteral("url"), QStringLiteral("Address of the device, for example https://kvm.example."), QStringLiteral("url")},
+		{QStringLiteral("user"), QStringLiteral("User name (default: admin)."), QStringLiteral("name"), QStringLiteral("admin")},
+		{QStringLiteral("password-file"), QStringLiteral("File whose first line is the password. Without it: $KVMUX_PASSWORD."), QStringLiteral("path")},
+		{QStringLiteral("insecure"), QStringLiteral("Accept any TLS certificate (self-signed devices).")},
+	});
+}
+
+std::optional<DeviceConfig> deviceFromOptions(const QCommandLineParser &parser, QString *error)
+{
+	error->clear();
+	if (!parser.isSet(QStringLiteral("url")))
+		return std::nullopt;
+
+	DeviceConfig config;
+	config.driver = parser.value(QStringLiteral("driver"));
+	config.url = QUrl::fromUserInput(parser.value(QStringLiteral("url")));
+	if (!config.url.isValid() || config.url.host().isEmpty()) {
+		*error = QStringLiteral("Not a valid address: %1").arg(parser.value(QStringLiteral("url")));
+		return std::nullopt;
+	}
+	config.id = config.url.host();
+	config.name = config.url.host();
+	config.user = parser.value(QStringLiteral("user"));
+	config.verifyTls = !parser.isSet(QStringLiteral("insecure"));
+
+	const QString passwordFile = parser.value(QStringLiteral("password-file"));
+	if (!passwordFile.isEmpty()) {
+		QFile file(passwordFile);
+		if (!file.open(QIODevice::ReadOnly)) {
+			*error = QStringLiteral("Cannot read %1: %2").arg(passwordFile, file.errorString());
+			return std::nullopt;
+		}
+		config.password = QString::fromUtf8(file.readLine()).trimmed();
+	} else {
+		config.password = qEnvironmentVariable("KVMUX_PASSWORD");
+	}
+	return config;
+}
+
+} // namespace kvmux
