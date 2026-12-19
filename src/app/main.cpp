@@ -1,3 +1,4 @@
+#include "mainwindow.h"
 #include "sessionwindow.h"
 
 #include "core/cmdline.h"
@@ -27,12 +28,14 @@ int main(int argc, char *argv[])
 	QString error;
 	const auto config = deviceFromOptions(parser, &error);
 	if (!config) {
-		// The device list comes later; for now a device is named on the command line.
-		QMessageBox::information(nullptr, QStringLiteral("kvmux"),
-			error.isEmpty() ? QStringLiteral("Name a device on the command line, for example:\n\n"
-											 "kvmux --url https://kvm.example --password-file password.txt --insecure")
-							: error);
-		return error.isEmpty() ? 0 : 2;
+		if (!error.isEmpty()) {
+			QMessageBox::critical(nullptr, QStringLiteral("kvmux"), error);
+			return 2;
+		}
+		// No device named on the command line: the device list.
+		MainWindow window;
+		window.show();
+		return app.exec();
 	}
 	Device *device = DriverRegistry::instance().create(*config);
 	if (!device) {
@@ -40,7 +43,7 @@ int main(int argc, char *argv[])
 		return 2;
 	}
 
-	SessionWindow window(device);
-	window.show();
+	auto *window = new SessionWindow(device); // deletes itself when closed
+	window->show();
 	return app.exec();
 }

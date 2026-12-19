@@ -11,6 +11,8 @@
 #include <QActionGroup>
 #include <QLabel>
 #include <QMenuBar>
+#include <QMessageBox>
+#include <QPushButton>
 #include <QSettings>
 #include <QStatusBar>
 #include <QTimer>
@@ -20,6 +22,7 @@ using namespace kvmux;
 SessionWindow::SessionWindow(Device *device, QWidget *parent) : QMainWindow(parent), m_device(device)
 {
 	device->setParent(this);
+	setAttribute(Qt::WA_DeleteOnClose);
 	setWindowTitle(QStringLiteral("%1 - kvmux").arg(device->config().name));
 	resize(1280, 780);
 
@@ -46,6 +49,9 @@ SessionWindow::SessionWindow(Device *device, QWidget *parent) : QMainWindow(pare
 	connect(device, &Device::videoReset, &m_decoder, &VideoDecoder::reset, Qt::DirectConnection);
 	connect(&m_decoder, &VideoDecoder::frameReady, this, [this] { m_view->showFrame(m_decoder.latestFrame()); });
 	connect(device, &Device::stateChanged, this, &SessionWindow::updateStatus);
+	connect(device, &Device::stateChanged, this, &SessionWindow::stateChanged);
+	// Queued: the question must not open in the middle of the failing connection.
+	connect(device, &Device::certificateRejected, this, &SessionWindow::askAboutCertificate, Qt::QueuedConnection);
 
 	auto *timer = new QTimer(this);
 	timer->setInterval(1000);
@@ -130,6 +136,31 @@ void SessionWindow::buildMenus()
 		const QList<quint16> usages = combination.usages;
 		keys->addAction(tr(combination.title), this, [this, usages] { m_device->tapKeys(usages); });
 	}
+}
+
+void SessionWindow::askAboutCertificate(const QByteArray &sha256, const QString &details)
+{
+	if (sha256.isEmpty())
+		return; // nothing to trust; the status line says what failed
+	const bool changed = !m_device->config().tlsFingerprint.isEmpty();
+	QMessageBox box(this);
+	box.setIcon(QMessageBox::Warning);
+	box.setWindowTitle(tr("Certificate"));
+	box.setText(changed
+			? tr("%1 shows a different certificate than the one you trusted.").arg(m_device->config().name)
+			: tr("The certificate of %1 cannot be verified.").arg(m_device->config().name));
+	box.setInformativeText(changed
+			? tr("That happens after a firmware reset or a renewed certificate, and also when something sits between you and the device. Trust the new one only if you expect it.\n\n%1").arg(details)
+			: tr("That is normal for a KVM with a self-signed certificate. If you trust it, kvmux accepts exactly this certificate for this device from now on.\n\n%1").arg(details));
+	QPushButton *trust = box.addButton(tr("Trust This Certificate"), QMessageBox::AcceptRole);
+	box.addButton(QMessageBox::Cancel);
+	box.setDefaultButton(QMessageBox::Cancel);
+	box.exec();
+	if (box.clickedButton() != trust)
+		return;
+	m_device->trustCertificate(sha256);
+	emit configChanged(m_device->config());
+	m_device->open();
 }
 
 void SessionWindow::pasteClipboard()

@@ -17,8 +17,17 @@ class SessionWindow : public QMainWindow {
 public:
 	explicit SessionWindow(kvmux::Device *device, QWidget *parent = nullptr);
 
+signals:
+	// The person changed something worth keeping (so far: trusted a certificate).
+	void configChanged(const kvmux::DeviceConfig &config);
+	void stateChanged();
+
+public:
+	kvmux::Device *device() const { return m_device; }
+
 private:
 	void buildMenus();
+	void askAboutCertificate(const QByteArray &sha256, const QString &details);
 	void updateStatus();
 	void toggleFullScreen();
 	void pasteClipboard();

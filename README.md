@@ -3,8 +3,9 @@
 A native desktop viewer and controller for IP KVMs, built to take new device types easily.
 
 Status: early. It logs in to a GL.iNet Comet (GLKVM firmware), decodes its H.264 stream on the
-GPU, shows it in a window, and sends keyboard, mouse and pasted text. The device list, several
-devices at once, actions and the MCP server are still to come.
+GPU, shows it in a window, and sends keyboard, mouse and pasted text. Devices are saved in a
+list, and several can be open at once. Actions (HTTP calls, scripts) and the MCP server are
+still to come.
 
 ## Layout
 
@@ -42,17 +43,37 @@ cmake --build --preset unix
 
 ## Run
 
+`kvmux` without arguments opens the device list: add your KVMs there, then double-click one to
+open its window. Several can be open at once. The list is a JSON file in your configuration
+folder (the window's status line shows where); passwords are in the system's password store,
+never in that file.
+
+A KVM with a self-signed certificate asks once whether to trust it. kvmux then accepts exactly
+that certificate for that device, and warns if it ever changes.
+
+In a device's window, while the picture has the focus, every key and the mouse go to the device.
+
+| | |
+|---|---|
+| Ctrl+Alt+Enter | Full screen on and off |
+| Ctrl+Alt+V | Type the clipboard's text on the device |
+| Keys menu | Combinations such as Ctrl+Alt+Delete; whether the Windows key and Alt+Tab go to the device (Windows only so far) |
+| View menu | Small local pointer; which screen edge the full-screen bar uses |
+
+In full screen, rest the pointer on the middle of the top edge for a bar with the Keys menu and
+Exit Full Screen.
+
+`kvmux-cli` does the same without windows, on the same saved devices:
+
 ```
-build\windows-msvc\bin\kvmux.exe --url https://kvm.example --password-file password.txt --insecure
-build\windows-msvc\bin\kvmux-cli.exe snapshot --url https://kvm.example --password-file password.txt --insecure --out shot.png
+kvmux-cli add --name desk --url https://kvm.example --password-file password.txt
+kvmux-cli snapshot --device desk --trust --out shot.png
+kvmux-cli latency --device desk
 ```
 
-`--insecure` accepts the device's self-signed certificate. The password comes from the file's
-first line, or from the environment variable `KVMUX_PASSWORD`.
-
-While the picture has the focus, every key and the mouse go to the device. Ctrl+Alt+Enter toggles
-full screen, Ctrl+Alt+V types the clipboard's text, and the Keys menu sends combinations such as
-Ctrl+Alt+Delete. `kvmux-cli` also has `move`, `click`, `tap` and `paste`; see `kvmux-cli --help`.
+`--trust` is needed once for a self-signed device. See `kvmux-cli --help` for `move`, `click`,
+`tap` and `paste`. Both programs also take `--url` with `--password-file` for a device that is
+not saved; `--insecure` then accepts any certificate.
 
 ## Adding a driver
 

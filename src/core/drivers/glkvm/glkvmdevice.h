@@ -7,6 +7,7 @@
 
 class QNetworkAccessManager;
 class QNetworkReply;
+class QSslError;
 class QWebSocket;
 
 namespace kvmux {
@@ -49,6 +50,7 @@ public:
 private:
 	QUrl apiUrl(const QString &path, bool webSocket = false) const;
 	void allowSelfSigned(QNetworkReply *reply);
+	bool acceptTlsErrors(const QList<QSslError> &errors);
 	QWebSocket *openSocket(const QString &path);
 	void sendEvent(const QString &type, const QJsonObject &event);
 	void onLoginFinished(QNetworkReply *reply);
@@ -63,6 +65,7 @@ private:
 	QTimer m_heartbeat;
 	QByteArray m_token;
 	bool m_videoWanted = false;
+	bool m_certificateRejected = false;
 };
 
 } // namespace kvmux

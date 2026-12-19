@@ -1,90 +1,196 @@
-// kvmux-cli: the core without windows. Each command is also a test of one path through it:
+// kvmux-cli: the core without windows. Each command is also a test of one path through it.
 //
-//   kvmux-cli snapshot --url https://kvm.example --password-file p.txt --insecure --out shot.png
-//   kvmux-cli move 0.5 0.5 ...        mouse to the middle of the picture
-//   kvmux-cli click 0.5 0.5 ...       move there, then a left click
-//   kvmux-cli tap e0 e2 4c ...        press keys together (hex HID usages): Ctrl+Alt+Delete
-//   kvmux-cli paste "some text" ...   type text
+// A device is named either by --device NAME (a saved one, see "add"), or by --url with
+// --password-file.
 //
-//   kvmux-cli latency ...             time mouse moves until they show in the picture
+//   kvmux-cli add --name desk --url https://kvm.example --password-file p.txt   save a device
+//   kvmux-cli devices                                                           list the saved ones
+//   kvmux-cli remove desk
+//   kvmux-cli snapshot --device desk --out shot.png      one picture of the screen
+//   kvmux-cli move 0.5 0.5 --device desk                 mouse to the middle of the picture
+//   kvmux-cli click 0.5 0.5 --device desk                move there, then a left click
+//   kvmux-cli tap e0 e2 4c --device desk                 keys together (hex HID usages): Ctrl+Alt+Delete
+//   kvmux-cli paste "some text" --device desk            type text
+//   kvmux-cli latency --device desk                      time mouse moves until they show in the picture
 //
-// The input commands also take --out, for a picture of the result.
+// The input commands also take --out, for a picture of the result. A device with a self-signed
+// certificate needs --trust once, which pins that certificate.
 
 #include "latency.h"
 
 #include "core/cmdline.h"
 #include "core/device.h"
+#include "core/devicestore.h"
 #include "core/driverregistry.h"
+#include "core/secretstore.h"
+#include "core/tlstrust.h"
 #include "core/videodecoder.h"
 
 #include <QCommandLineParser>
-#include <QElapsedTimer>
 #include <QCoreApplication>
+#include <QElapsedTimer>
 #include <QTextStream>
 #include <QTimer>
 
 using namespace kvmux;
+
+namespace {
+
+QTextStream out(stdout), err(stderr);
+
+std::optional<DeviceConfig> findSaved(const DeviceStore &store, const QString &name)
+{
+	for (const DeviceConfig &config : store.devices()) {
+		if (config.id == name || config.name.compare(name, Qt::CaseInsensitive) == 0)
+			return config;
+	}
+	return std::nullopt;
+}
+
+// How many positional arguments a command takes, the command included. Negative: at least that
+// many. 0: no such command.
+int argumentCount(const QString &command)
+{
+	if (command == QLatin1String("move") || command == QLatin1String("click"))
+		return 3;
+	if (command == QLatin1String("paste") || command == QLatin1String("remove"))
+		return 2;
+	if (command == QLatin1String("tap"))
+		return -2;
+	if (command == QLatin1String("snapshot") || command == QLatin1String("latency") || command == QLatin1String("devices")
+		|| command == QLatin1String("add"))
+		return 1;
+	return 0;
+}
+
+} // namespace
 
 int main(int argc, char *argv[])
 {
 	// No QGuiApplication: QImage needs none, and so no screen and no platform plugin either.
 	QCoreApplication app(argc, argv);
 	QCoreApplication::setApplicationName(QStringLiteral("kvmux-cli"));
-	QTextStream out(stdout), err(stderr);
 
 	QCommandLineParser parser;
 	parser.setApplicationDescription(QStringLiteral("kvmux without windows."));
 	parser.addHelpOption();
-	parser.addPositionalArgument(QStringLiteral("command"), QStringLiteral("snapshot | move X Y | click X Y | tap USAGE... | paste TEXT | latency"));
+	parser.addPositionalArgument(QStringLiteral("command"),
+		QStringLiteral("devices | add | remove NAME | snapshot | move X Y | click X Y | tap USAGE... | paste TEXT | latency"));
 	addDeviceOptions(parser);
 	parser.addOptions({
+		{QStringLiteral("device"), QStringLiteral("A saved device, by name."), QStringLiteral("name")},
+		{QStringLiteral("name"), QStringLiteral("add: the name to save the device under."), QStringLiteral("name")},
+		{QStringLiteral("trust"), QStringLiteral("Trust the certificate the device shows, and remember it for a saved device.")},
 		{QStringLiteral("out"), QStringLiteral("Picture file to write (snapshot: default snapshot.png)."), QStringLiteral("path")},
 		{QStringLiteral("settle"), QStringLiteral("After an input command, wait this long before the picture (default: 800 ms)."), QStringLiteral("ms"), QStringLiteral("800")},
 		{QStringLiteral("rounds"), QStringLiteral("latency: how many mouse moves to time (default: 20)."), QStringLiteral("n"), QStringLiteral("20")},
-		{QStringLiteral("frames"), QStringLiteral("Decode this many pictures before saving (default: 30)."), QStringLiteral("n"), QStringLiteral("30")},
+		{QStringLiteral("frames"), QStringLiteral("snapshot: decode this many pictures before saving (default: 30)."), QStringLiteral("n"), QStringLiteral("30")},
 		{QStringLiteral("timeout"), QStringLiteral("Give up after this many seconds (default: 20)."), QStringLiteral("s"), QStringLiteral("20")},
 	});
 	parser.process(app);
 
 	const QStringList arguments = parser.positionalArguments();
 	const QString command = arguments.value(0);
-	const bool isSnapshot = command == QLatin1String("snapshot");
-	const int wantedArguments = command == QLatin1String("move") || command == QLatin1String("click") ? 3
-		: command == QLatin1String("paste") ? 2 : command == QLatin1String("tap") ? -2
-		: isSnapshot || command == QLatin1String("latency") ? 1 : 0;
-	if (!wantedArguments || (wantedArguments > 0 ? arguments.size() != wantedArguments : arguments.size() < -wantedArguments))
+	const int wanted = argumentCount(command);
+	if (!wanted || (wanted > 0 ? arguments.size() != wanted : arguments.size() < -wanted))
 		parser.showHelp(2);
 
 	registerBuiltinDrivers();
-	QString error;
-	const auto config = deviceFromOptions(parser, &error);
-	if (!config) {
-		err << (error.isEmpty() ? QStringLiteral("--url is required") : error) << Qt::endl;
-		return 2;
+	DeviceStore store;
+	SecretStore secrets;
+
+	// The commands about the list itself.
+	if (command == QLatin1String("devices")) {
+		for (const DeviceConfig &config : store.devices()) {
+			out << config.name << "  " << config.url.toString() << "  " << config.driver << "  user " << config.user
+				<< (config.tlsFingerprint.isEmpty() ? "" : "  certificate pinned") << Qt::endl;
+		}
+		if (store.devices().isEmpty())
+			err << "No saved devices (" << store.path() << ")" << Qt::endl;
+		return 0;
 	}
-	Device *device = DriverRegistry::instance().create(*config, &app);
-	if (!device) {
-		err << "No driver named " << config->driver << Qt::endl;
+	if (command == QLatin1String("remove")) {
+		const auto saved = findSaved(store, arguments.at(1));
+		if (!saved) {
+			err << "No saved device named " << arguments.at(1) << Qt::endl;
+			return 1;
+		}
+		store.remove(saved->id);
+		secrets.remove(saved->id, [](const QString &error) {
+			if (!error.isEmpty())
+				err << "The password could not be removed: " << error << Qt::endl;
+			QCoreApplication::exit(error.isEmpty() ? 0 : 1);
+		});
+		return app.exec();
+	}
+
+	QString error;
+	std::optional<DeviceConfig> config = deviceFromOptions(parser, &error);
+	if (!error.isEmpty()) {
+		err << error << Qt::endl;
 		return 2;
 	}
 
+	if (command == QLatin1String("add")) {
+		if (!config) {
+			err << "add needs --url (and --name, --user, --password-file)" << Qt::endl;
+			return 2;
+		}
+		config->id.clear();
+		if (parser.isSet(QStringLiteral("name")))
+			config->name = parser.value(QStringLiteral("name"));
+		if (const auto existing = findSaved(store, config->name))
+			config->id = existing->id; // the same name again: replace it
+		const QString password = config->password;
+		const QString id = store.save(*config);
+		if (id.isEmpty()) {
+			err << "Cannot write " << store.path() << Qt::endl;
+			return 1;
+		}
+		const QString name = config->name;
+		secrets.write(id, password, [name](const QString &error) {
+			if (error.isEmpty())
+				out << "Saved " << name << Qt::endl;
+			else
+				err << "Saved " << name << ", but the password could not be stored: " << error << Qt::endl;
+			QCoreApplication::exit(error.isEmpty() ? 0 : 1);
+		});
+		return app.exec();
+	}
+
+	// The commands on one device.
+	bool saved = false;
+	if (parser.isSet(QStringLiteral("device"))) {
+		config = findSaved(store, parser.value(QStringLiteral("device")));
+		if (!config) {
+			err << "No saved device named " << parser.value(QStringLiteral("device")) << Qt::endl;
+			return 2;
+		}
+		saved = true;
+	}
+	if (!config) {
+		err << "Name a device: --device NAME, or --url" << Qt::endl;
+		return 2;
+	}
+
+	const bool isSnapshot = command == QLatin1String("snapshot");
+	const bool isLatency = command == QLatin1String("latency");
 	QString outPath = parser.value(QStringLiteral("out"));
 	if (outPath.isEmpty() && isSnapshot)
 		outPath = QStringLiteral("snapshot.png");
 	const int settle = parser.value(QStringLiteral("settle")).toInt();
-	qint64 inputDoneAt = -1; // input commands: when the input went out
 	const quint64 wantedFrames = qMax(1, parser.value(QStringLiteral("frames")).toInt());
+	const bool trust = parser.isSet(QStringLiteral("trust"));
+
 	VideoDecoder decoder;
+	Device *device = nullptr;
 	QElapsedTimer clock;
 	clock.start();
 	qint64 firstFrameAt = -1;
+	qint64 inputDoneAt = -1; // input commands: when the input went out
+	bool retrying = false;   // a certificate was just trusted: the failing attempt gets a second one
 
-	QObject::connect(device, &Device::stateChanged, &app, [&](Device::State state, const QString &message) {
-		err << clock.elapsed() << " ms: " << QVariant::fromValue(state).toString() << (message.isEmpty() ? "" : ": ") << message << Qt::endl;
-		if (state == Device::State::Failed)
-			QCoreApplication::exit(1);
-		if (state != Device::State::Connected || isSnapshot || command == QLatin1String("latency"))
-			return;
+	const auto sendInput = [&] {
 		int inputTime = 0;
 		if (command == QLatin1String("move") || command == QLatin1String("click")) {
 			device->sendMouseMoveAbsolute(arguments.at(1).toDouble(), arguments.at(2).toDouble());
@@ -106,15 +212,55 @@ int main(int argc, char *argv[])
 		inputDoneAt = clock.elapsed() + inputTime;
 		if (outPath.isEmpty())
 			QTimer::singleShot(inputTime + settle, &app, [] { QCoreApplication::exit(0); });
-	});
-	QObject::connect(device, &Device::videoPacket, &decoder, &VideoDecoder::push, Qt::DirectConnection);
-	QObject::connect(device, &Device::videoReset, &decoder, &VideoDecoder::reset, Qt::DirectConnection);
+	};
+
+	const auto start = [&](const DeviceConfig &ready) {
+		device = DriverRegistry::instance().create(ready, &app);
+		if (!device) {
+			err << "No driver named " << ready.driver << Qt::endl;
+			QCoreApplication::exit(2);
+			return;
+		}
+		QObject::connect(device, &Device::certificateRejected, &app, [&](const QByteArray &sha256, const QString &details) {
+			if (!trust || sha256.isEmpty()) {
+				err << "The device's certificate is not trusted:\n" << details
+					<< "\nIf that is the certificate you expect, run once with --trust." << Qt::endl;
+				return; // the failure that follows ends the run
+			}
+			err << "Trusting the certificate " << formatFingerprint(sha256) << Qt::endl;
+			// This attempt still fails, a moment from now; the next one starts from there.
+			retrying = true;
+			device->trustCertificate(sha256);
+			if (saved)
+				store.save(device->config());
+		});
+		QObject::connect(device, &Device::stateChanged, &app, [&](Device::State state, const QString &message) {
+			err << clock.elapsed() << " ms: " << QVariant::fromValue(state).toString() << (message.isEmpty() ? "" : ": ") << message << Qt::endl;
+			if (state == Device::State::Failed) {
+				if (!retrying) {
+					QCoreApplication::exit(1);
+					return;
+				}
+				retrying = false;
+				QTimer::singleShot(0, device, [&] { device->open(); });
+			}
+			if (state == Device::State::Connected && !isSnapshot && !isLatency)
+				sendInput();
+		});
+		QObject::connect(device, &Device::videoPacket, &decoder, &VideoDecoder::push, Qt::DirectConnection);
+		QObject::connect(device, &Device::videoReset, &decoder, &VideoDecoder::reset, Qt::DirectConnection);
+		if (isLatency)
+			startLatencyTest(device, &decoder, qMax(1, parser.value(QStringLiteral("rounds")).toInt()));
+		device->startVideo();
+		device->open();
+	};
+
 	QObject::connect(&decoder, &VideoDecoder::frameReady, &app, [&] {
 		const VideoFrame frame = decoder.latestFrame();
 		const VideoDecoder::Stats stats = decoder.stats();
 		if (firstFrameAt < 0)
 			firstFrameAt = clock.elapsed();
-		if (outPath.isEmpty())
+		if (outPath.isEmpty() || isLatency)
 			return;
 		if (isSnapshot ? stats.frames < wantedFrames : (inputDoneAt < 0 || clock.elapsed() < inputDoneAt + settle))
 			return;
@@ -140,12 +286,18 @@ int main(int argc, char *argv[])
 		QCoreApplication::exit(1);
 	});
 
-	if (command == QLatin1String("latency"))
-		startLatencyTest(device, &decoder, qMax(1, parser.value(QStringLiteral("rounds")).toInt()));
-
-	device->startVideo();
-	device->open();
+	if (saved) {
+		secrets.read(config->id, [&](bool, const QString &password, const QString &readError) {
+			if (!readError.isEmpty())
+				err << "The password could not be read: " << readError << Qt::endl;
+			config->password = password;
+			start(*config);
+		});
+	} else {
+		QTimer::singleShot(0, &app, [&] { start(*config); });
+	}
 	const int result = app.exec();
-	device->close();
+	if (device)
+		device->close();
 	return result;
 }

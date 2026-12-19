@@ -1,9 +1,12 @@
 #include "core/drivers/glkvm/glkvmdevice.h"
 
+#include "core/tlstrust.h"
+
 #include <QJsonDocument>
 #include <QLoggingCategory>
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
+#include <QSslError>
 #include <QUrlQuery>
 #include <QWebSocket>
 
@@ -66,8 +69,25 @@ QUrl GlkvmDevice::apiUrl(const QString &path, bool webSocket) const
 
 void GlkvmDevice::allowSelfSigned(QNetworkReply *reply)
 {
-	if (!config().verifyTls)
-		connect(reply, &QNetworkReply::sslErrors, reply, [reply] { reply->ignoreSslErrors(); });
+	connect(reply, &QNetworkReply::sslErrors, this, [this, reply](const QList<QSslError> &errors) {
+		if (acceptTlsErrors(errors))
+			reply->ignoreSslErrors();
+	});
+}
+
+// True when the errors are only about the certificate this device is trusted with. Otherwise
+// says so once, and the connection fails by itself.
+bool GlkvmDevice::acceptTlsErrors(const QList<QSslError> &errors)
+{
+	QByteArray presented;
+	QString details;
+	if (tlsErrorsAcceptable(config(), errors, &presented, &details))
+		return true;
+	if (!m_certificateRejected) {
+		m_certificateRejected = true;
+		emit certificateRejected(presented, details);
+	}
+	return false;
 }
 
 void GlkvmDevice::fail(const QString &message)
@@ -89,6 +109,7 @@ void GlkvmDevice::open()
 {
 	if (state() == State::Connecting || state() == State::Connected)
 		return;
+	m_certificateRejected = false;
 	setState(State::Connecting, tr("Logging in"));
 
 	QNetworkRequest request(apiUrl(QStringLiteral("/api/auth/login")));
@@ -113,7 +134,7 @@ void GlkvmDevice::onLoginFinished(QNetworkReply *reply)
 		return;
 	}
 	if (reply->error() != QNetworkReply::NoError) {
-		fail(tr("Login failed: %1").arg(reply->errorString()));
+		fail(m_certificateRejected ? tr("The device's certificate is not trusted") : tr("Login failed: %1").arg(reply->errorString()));
 		return;
 	}
 	const QJsonObject result = QJsonDocument::fromJson(reply->readAll()).object().value(QLatin1String("result")).toObject();
@@ -140,8 +161,10 @@ void GlkvmDevice::onLoginFinished(QNetworkReply *reply)
 QWebSocket *GlkvmDevice::openSocket(const QString &path)
 {
 	auto *socket = new QWebSocket(QString(), QWebSocketProtocol::VersionLatest, this);
-	if (!config().verifyTls)
-		connect(socket, &QWebSocket::sslErrors, socket, [socket] { socket->ignoreSslErrors(); });
+	connect(socket, &QWebSocket::sslErrors, this, [this, socket](const QList<QSslError> &errors) {
+		if (acceptTlsErrors(errors))
+			socket->ignoreSslErrors();
+	});
 	connect(socket, &QWebSocket::errorOccurred, this, [this, socket, path](QAbstractSocket::SocketError) {
 		// Read the text first: fail() deletes the sockets.
 		const QString message = tr("%1: %2").arg(path.section(QLatin1Char('?'), 0, 0), socket->errorString());

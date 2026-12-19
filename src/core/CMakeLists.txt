@@ -8,9 +8,12 @@ qt_add_library(kvmux_core STATIC
 	videodecoder.h videodecoder.cpp
 	cmdline.h cmdline.cpp
 	keymap.h keymap.cpp
+	devicestore.h devicestore.cpp
+	secretstore.h secretstore.cpp
+	tlstrust.h tlstrust.cpp
 	drivers/glkvm/glkvmdevice.h drivers/glkvm/glkvmdevice.cpp
 )
 target_include_directories(kvmux_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/..)
 target_link_libraries(kvmux_core
 	PUBLIC Qt6::Core Qt6::Gui Qt6::Network Qt6::WebSockets
-	PRIVATE kvmux::ffmpeg)
+	PRIVATE kvmux::ffmpeg kvmux::keychain)

@@ -17,6 +17,7 @@ find_package(Qt6 6.8 REQUIRED COMPONENTS ${KVMUX_QT_CORE_MODULES} ${KVMUX_QT_APP
 qt_standard_project_setup()
 
 include(cmake/FFmpeg.cmake)
+include(cmake/QtKeychain.cmake)
 
 if(MSVC)
 	add_compile_options(/W4 /permissive- /utf-8)

@@ -49,6 +49,9 @@ struct DeviceConfig {
 	QString user;
 	QString password;
 	bool verifyTls = true;
+	// SHA-256 of the one certificate to accept although it does not verify (a self-signed
+	// device). Empty: only certificates that verify.
+	QByteArray tlsFingerprint;
 	QVariantMap extra; // driver-specific settings
 };
 

@@ -33,6 +33,11 @@ void Device::tapKeys(const QList<quint16> &hidUsages)
 	}
 }
 
+void Device::trustCertificate(const QByteArray &sha256)
+{
+	m_config.tlsFingerprint = sha256;
+}
+
 void Device::setState(State state, const QString &message)
 {
 	if (state == m_state && message == m_stateMessage)

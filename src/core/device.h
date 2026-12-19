@@ -49,11 +49,17 @@ public:
 	// Ctrl+Alt+Delete, or a single key. Returns at once; the events go out over the next moments.
 	void tapKeys(const QList<quint16> &hidUsages);
 
+	// Accept this certificate from now on (see certificateRejected). Call open() again after.
+	void trustCertificate(const QByteArray &sha256);
+
 signals:
 	void stateChanged(kvmux::Device::State state, const QString &message);
 	void videoPacket(const kvmux::VideoPacket &packet);
 	void videoReset(); // the stream starts anew (a new resolution, a new source)
 	void portsChanged();
+	// The device showed a certificate that does not verify and is not the trusted one. The
+	// connection fails after this. details is text for a person: who, until when, fingerprint.
+	void certificateRejected(const QByteArray &sha256, const QString &details);
 
 protected:
 	void setState(State state, const QString &message = {});

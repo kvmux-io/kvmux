@@ -1,5 +1,7 @@
 qt_add_executable(kvmux WIN32 MACOSX_BUNDLE
 	main.cpp
+	mainwindow.h mainwindow.cpp
+	devicedialog.h devicedialog.cpp
 	sessionwindow.h sessionwindow.cpp
 	videoview.h videoview.cpp
 	keygrab.h keygrab.cpp
