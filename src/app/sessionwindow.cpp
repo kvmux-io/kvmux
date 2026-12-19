@@ -1,13 +1,17 @@
 #include "sessionwindow.h"
 
+#include "fullscreenbar.h"
+#include "keygrab.h"
 #include "videoview.h"
 
 #include "core/keymap.h"
 
 #include <QClipboard>
 #include <QGuiApplication>
+#include <QActionGroup>
 #include <QLabel>
 #include <QMenuBar>
+#include <QSettings>
 #include <QStatusBar>
 #include <QTimer>
 
@@ -28,6 +32,14 @@ SessionWindow::SessionWindow(Device *device, QWidget *parent) : QMainWindow(pare
 	m_status = new QLabel(this);
 	statusBar()->addWidget(m_status, 1);
 	buildMenus();
+
+	m_bar = new FullScreenBar(device->config().name, m_keysMenu, this);
+	m_bar->setEdge(Qt::Edge(QSettings().value(QStringLiteral("fullScreen/barEdge"), int(Qt::TopEdge)).toInt()));
+	connect(m_bar, &FullScreenBar::exitFullScreenRequested, this, &SessionWindow::toggleFullScreen);
+	connect(m_view, &VideoView::pointerMoved, this, [this](const QPointF &position) {
+		if (isFullScreen())
+			m_bar->pointerAt(position);
+	});
 
 	// Packets go straight to the decoder's queue; pictures come back coalesced.
 	connect(device, &Device::videoPacket, &m_decoder, &VideoDecoder::push, Qt::DirectConnection);
@@ -52,7 +64,51 @@ void SessionWindow::buildMenus()
 	QAction *fullScreen = view->addAction(tr("Full Screen"), this, &SessionWindow::toggleFullScreen);
 	fullScreen->setShortcut(QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_Return));
 
+	QSettings settings;
+	QMenu *barEdge = view->addMenu(tr("Full Screen Bar"));
+	auto *edges = new QActionGroup(this);
+	const struct {
+		const char *title;
+		Qt::Edge edge;
+	} edgeChoices[] = {
+		{QT_TR_NOOP("Top"), Qt::TopEdge}, {QT_TR_NOOP("Bottom"), Qt::BottomEdge},
+		{QT_TR_NOOP("Left"), Qt::LeftEdge}, {QT_TR_NOOP("Right"), Qt::RightEdge},
+	};
+	const int currentEdge = settings.value(QStringLiteral("fullScreen/barEdge"), int(Qt::TopEdge)).toInt();
+	for (const auto &choice : edgeChoices) {
+		QAction *action = barEdge->addAction(tr(choice.title));
+		action->setCheckable(true);
+		action->setChecked(choice.edge == currentEdge);
+		edges->addAction(action);
+		const Qt::Edge edge = choice.edge;
+		connect(action, &QAction::triggered, this, [this, edge] {
+			QSettings().setValue(QStringLiteral("fullScreen/barEdge"), int(edge));
+			m_bar->setEdge(edge);
+		});
+	}
+	view->addSeparator();
+
+	QAction *smallPointer = view->addAction(tr("Small Local Pointer"));
+	smallPointer->setCheckable(true);
+	smallPointer->setChecked(settings.value(QStringLiteral("view/smallPointer"), true).toBool());
+	m_view->setSmallPointer(smallPointer->isChecked());
+	connect(smallPointer, &QAction::toggled, this, [this](bool on) {
+		QSettings().setValue(QStringLiteral("view/smallPointer"), on);
+		m_view->setSmallPointer(on);
+	});
+
 	QMenu *keys = menuBar()->addMenu(tr("Keys"));
+	m_keysMenu = keys;
+	if (KeyGrab::isSupported()) {
+		QAction *grab = keys->addAction(tr("Send System Keys to Device"));
+		grab->setCheckable(true);
+		grab->setChecked(settings.value(QStringLiteral("keys/grabSystemKeys"), true).toBool());
+		m_view->setGrabSystemKeys(grab->isChecked());
+		connect(grab, &QAction::toggled, this, [this](bool on) {
+			QSettings().setValue(QStringLiteral("keys/grabSystemKeys"), on);
+			m_view->setGrabSystemKeys(on);
+		});
+	}
 	QAction *paste = keys->addAction(tr("Paste Clipboard Text"), this, &SessionWindow::pasteClipboard);
 	paste->setShortcut(QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_V));
 	keys->addSeparator();
@@ -117,6 +173,7 @@ void SessionWindow::toggleFullScreen()
 	const bool entering = !isFullScreen();
 	menuBar()->setVisible(!entering);
 	statusBar()->setVisible(!entering);
+	m_bar->dismiss();
 	if (entering)
 		showFullScreen();
 	else

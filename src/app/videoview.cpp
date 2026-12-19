@@ -1,9 +1,12 @@
 #include "videoview.h"
 
+#include "keygrab.h"
+
 #include "core/keymap.h"
 
 #include <QKeyEvent>
 #include <QMouseEvent>
+#include <QPainter>
 #include <QVideoFrame>
 #include <QVideoFrameFormat>
 #include <QVideoSink>
@@ -42,6 +45,40 @@ VideoView::VideoView(Device *device, QWidget *parent) : QWidget(parent), m_devic
 	m_moveTimer.setSingleShot(true);
 	m_moveTimer.setInterval(8);
 	connect(&m_moveTimer, &QTimer::timeout, this, &VideoView::sendPendingMove);
+
+	m_grab = new KeyGrab(this);
+	connect(m_grab, &KeyGrab::key, this, &VideoView::sendKey);
+}
+
+void VideoView::setSmallPointer(bool small)
+{
+	if (!small) {
+		unsetCursor();
+		return;
+	}
+	// A white dot with a dark rim, visible on any picture.
+	const int size = 9;
+	QPixmap dot(size, size);
+	dot.fill(Qt::transparent);
+	QPainter painter(&dot);
+	painter.setRenderHint(QPainter::Antialiasing);
+	painter.setPen(QPen(QColor(0, 0, 0, 200), 1.5));
+	painter.setBrush(Qt::white);
+	painter.drawEllipse(QRectF(1.5, 1.5, size - 3, size - 3));
+	painter.end();
+	setCursor(QCursor(dot, size / 2, size / 2));
+}
+
+void VideoView::setGrabSystemKeys(bool grab)
+{
+	m_grabWanted = grab;
+	m_grab->setActive(grab && hasFocus());
+}
+
+void VideoView::focusInEvent(QFocusEvent *event)
+{
+	m_grab->setActive(m_grabWanted);
+	QWidget::focusInEvent(event);
 }
 
 // The video widget draws through child widgets and a window of its own, which would swallow the
@@ -176,16 +213,22 @@ bool VideoView::handleKey(QKeyEvent *event, bool down)
 	if (event->isAutoRepeat())
 		return true; // the machine behind the device repeats a held key itself
 
-	const quint16 usage = hidUsageFromNativeKey(event->nativeScanCode(), event->nativeVirtualKey());
+	sendKey(hidUsageFromNativeKey(event->nativeScanCode(), event->nativeVirtualKey()), down);
+	return true;
+}
+
+void VideoView::sendKey(quint16 usage, bool down)
+{
 	if (!usage)
-		return true;
+		return;
 	if (down) {
+		if (m_keysDown.contains(usage))
+			return; // a repeat of a held key
 		m_keysDown.insert(usage);
 	} else if (!m_keysDown.remove(usage)) {
-		return true; // its press went elsewhere (a local shortcut, another window)
+		return; // its press went elsewhere (a local shortcut, another window)
 	}
 	m_device->sendKey(usage, down);
-	return true;
 }
 
 void VideoView::releaseAllKeys()
@@ -199,11 +242,14 @@ void VideoView::focusOutEvent(QFocusEvent *event)
 {
 	// The releases would go to another window: no key may stay down on the device.
 	releaseAllKeys();
+	m_grab->setActive(false);
 	QWidget::focusOutEvent(event);
 }
 
 bool VideoView::handleMouse(QEvent *event, const QPointF &position)
 {
+	if (event->type() == QEvent::MouseMove)
+		emit pointerMoved(position);
 	const QRectF picture = pictureRect();
 	if (picture.isEmpty())
 		return true;
@@ -212,10 +258,13 @@ bool VideoView::handleMouse(QEvent *event, const QPointF &position)
 
 	switch (event->type()) {
 	case QEvent::MouseMove:
+		// The first move goes out at once; the timer only thins out the ones that follow.
 		m_pendingMove = at;
 		m_movePending = true;
-		if (!m_moveTimer.isActive())
+		if (!m_moveTimer.isActive()) {
+			sendPendingMove();
 			m_moveTimer.start();
+		}
 		break;
 	case QEvent::MouseButtonPress:
 	case QEvent::MouseButtonDblClick:
@@ -255,5 +304,7 @@ void VideoView::sendPendingMove()
 	if (!m_movePending)
 		return;
 	m_movePending = false;
+	if (sender() == &m_moveTimer)
+		m_moveTimer.start(); // more may follow: keep thinning
 	m_device->sendMouseMoveAbsolute(m_pendingMove.x(), m_pendingMove.y());
 }

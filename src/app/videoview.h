@@ -8,6 +8,7 @@
 #include <QTimer>
 #include <QWidget>
 
+class KeyGrab;
 class QVideoWidget;
 
 // The picture of one device, and the keyboard and mouse that go to it.
@@ -24,14 +25,22 @@ public:
 	QSize pictureSize() const { return m_pictureSize; }
 	void releaseAllKeys();
 
+	// A small dot instead of the arrow over the picture: the device's own pointer follows a
+	// moment behind, and two arrows are harder to read than a dot and an arrow.
+	void setSmallPointer(bool small);
+	// Send the keys the system keeps for itself (Windows key, Alt+Tab...) to the device too.
+	void setGrabSystemKeys(bool grab);
+
 signals:
 	void fullScreenToggleRequested();
 	void pasteRequested();
+	void pointerMoved(const QPointF &position); // in this widget's coordinates
 
 protected:
 	bool event(QEvent *event) override;
 	bool eventFilter(QObject *watched, QEvent *event) override;
 	bool focusNextPrevChild(bool) override { return false; } // Tab goes to the device
+	void focusInEvent(QFocusEvent *event) override;
 	void focusOutEvent(QFocusEvent *event) override;
 	void resizeEvent(QResizeEvent *event) override;
 	void showEvent(QShowEvent *event) override;
@@ -39,6 +48,7 @@ protected:
 private:
 	void adopt(QWidget *widget);
 	bool handleKey(QKeyEvent *event, bool down);
+	void sendKey(quint16 usage, bool down);
 	bool handleMouse(QEvent *event, const QPointF &position);
 	QRectF pictureRect() const;
 	void sendPendingMove();
@@ -51,4 +61,6 @@ private:
 	QPointF m_pendingMove;
 	bool m_movePending = false;
 	int m_wheelRemainderX = 0, m_wheelRemainderY = 0;
+	KeyGrab *m_grab = nullptr;
+	bool m_grabWanted = true;
 };

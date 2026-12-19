@@ -12,6 +12,7 @@ using namespace kvmux;
 int main(int argc, char *argv[])
 {
 	QApplication app(argc, argv);
+	QCoreApplication::setOrganizationName(QStringLiteral("kvmux"));
 	QCoreApplication::setApplicationName(QStringLiteral("kvmux"));
 	QCoreApplication::setApplicationVersion(QStringLiteral("0.1.0"));
 

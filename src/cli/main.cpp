@@ -6,7 +6,11 @@
 //   kvmux-cli tap e0 e2 4c ...        press keys together (hex HID usages): Ctrl+Alt+Delete
 //   kvmux-cli paste "some text" ...   type text
 //
+//   kvmux-cli latency ...             time mouse moves until they show in the picture
+//
 // The input commands also take --out, for a picture of the result.
+
+#include "latency.h"
 
 #include "core/cmdline.h"
 #include "core/device.h"
@@ -31,11 +35,12 @@ int main(int argc, char *argv[])
 	QCommandLineParser parser;
 	parser.setApplicationDescription(QStringLiteral("kvmux without windows."));
 	parser.addHelpOption();
-	parser.addPositionalArgument(QStringLiteral("command"), QStringLiteral("snapshot | move X Y | click X Y | tap USAGE... | paste TEXT"));
+	parser.addPositionalArgument(QStringLiteral("command"), QStringLiteral("snapshot | move X Y | click X Y | tap USAGE... | paste TEXT | latency"));
 	addDeviceOptions(parser);
 	parser.addOptions({
 		{QStringLiteral("out"), QStringLiteral("Picture file to write (snapshot: default snapshot.png)."), QStringLiteral("path")},
 		{QStringLiteral("settle"), QStringLiteral("After an input command, wait this long before the picture (default: 800 ms)."), QStringLiteral("ms"), QStringLiteral("800")},
+		{QStringLiteral("rounds"), QStringLiteral("latency: how many mouse moves to time (default: 20)."), QStringLiteral("n"), QStringLiteral("20")},
 		{QStringLiteral("frames"), QStringLiteral("Decode this many pictures before saving (default: 30)."), QStringLiteral("n"), QStringLiteral("30")},
 		{QStringLiteral("timeout"), QStringLiteral("Give up after this many seconds (default: 20)."), QStringLiteral("s"), QStringLiteral("20")},
 	});
@@ -45,7 +50,8 @@ int main(int argc, char *argv[])
 	const QString command = arguments.value(0);
 	const bool isSnapshot = command == QLatin1String("snapshot");
 	const int wantedArguments = command == QLatin1String("move") || command == QLatin1String("click") ? 3
-		: command == QLatin1String("paste") ? 2 : command == QLatin1String("tap") ? -2 : isSnapshot ? 1 : 0;
+		: command == QLatin1String("paste") ? 2 : command == QLatin1String("tap") ? -2
+		: isSnapshot || command == QLatin1String("latency") ? 1 : 0;
 	if (!wantedArguments || (wantedArguments > 0 ? arguments.size() != wantedArguments : arguments.size() < -wantedArguments))
 		parser.showHelp(2);
 
@@ -77,7 +83,7 @@ int main(int argc, char *argv[])
 		err << clock.elapsed() << " ms: " << QVariant::fromValue(state).toString() << (message.isEmpty() ? "" : ": ") << message << Qt::endl;
 		if (state == Device::State::Failed)
 			QCoreApplication::exit(1);
-		if (state != Device::State::Connected || isSnapshot)
+		if (state != Device::State::Connected || isSnapshot || command == QLatin1String("latency"))
 			return;
 		int inputTime = 0;
 		if (command == QLatin1String("move") || command == QLatin1String("click")) {
@@ -133,6 +139,9 @@ int main(int argc, char *argv[])
 		err << "Timed out: " << stats.packets << " packets, " << stats.frames << " pictures, " << stats.errors << " errors" << Qt::endl;
 		QCoreApplication::exit(1);
 	});
+
+	if (command == QLatin1String("latency"))
+		startLatencyTest(device, &decoder, qMax(1, parser.value(QStringLiteral("rounds")).toInt()));
 
 	device->startVideo();
 	device->open();

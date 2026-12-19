@@ -1,0 +1,41 @@
+#pragma once
+
+#include <QTimer>
+#include <QWidget>
+
+class QLabel;
+class QMenu;
+class QToolButton;
+
+// The small bar that slides in at a screen edge in full screen, where there is no menu: the
+// device's name, the Keys menu, and the way out.
+//
+// A window of its own, not a child of the picture: the video is drawn in a native window, which
+// would cover a child. It never takes the keyboard focus, so typing keeps going to the device.
+class FullScreenBar : public QWidget {
+	Q_OBJECT
+public:
+	explicit FullScreenBar(const QString &title, QMenu *keysMenu, QWidget *owner);
+
+	// Which edge of the screen: Qt::TopEdge (default), BottomEdge, LeftEdge or RightEdge.
+	void setEdge(Qt::Edge edge);
+	Qt::Edge edge() const { return m_edge; }
+
+	// Tell it where the pointer is, in the owner's coordinates. It shows itself when the pointer
+	// rests on its edge, and hides again a moment after the pointer has left it.
+	void pointerAt(const QPointF &position);
+	void dismiss();
+
+signals:
+	void exitFullScreenRequested();
+
+private:
+	bool pointerOnEdge(const QPointF &position) const;
+	void reveal();
+	void checkHide();
+
+	QWidget *m_owner = nullptr;
+	Qt::Edge m_edge = Qt::TopEdge;
+	QTimer m_dwell; // the pointer must rest on the edge this long: screens have menus up there
+	QTimer m_hide;
+};
