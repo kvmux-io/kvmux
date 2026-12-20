@@ -2,8 +2,10 @@
 
 #include "core/types.h"
 
+#include <QFileSystemWatcher>
 #include <QList>
 #include <QObject>
+#include <QTimer>
 
 #include <optional>
 
@@ -11,6 +13,9 @@ namespace kvmux {
 
 // The saved devices: a JSON file a person can read and edit. Passwords are never in it; they
 // are in the system's password store (SecretStore), under the device's id.
+//
+// The file is watched: when another program changes it (kvmux-cli, an editor, a second kvmux),
+// the list is read again and changed() tells, so that no later save here undoes that change.
 class DeviceStore : public QObject {
 	Q_OBJECT
 public:
@@ -33,10 +38,14 @@ signals:
 
 private:
 	void load();
-	bool write() const;
+	bool write();
+	void fileMayHaveChanged();
 
 	QString m_path;
 	QList<DeviceConfig> m_devices;
+	QByteArray m_onDisk; // the file as this store last read or wrote it
+	QFileSystemWatcher m_watcher;
+	QTimer m_settle;
 };
 
 } // namespace kvmux

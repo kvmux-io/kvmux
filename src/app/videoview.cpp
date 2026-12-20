@@ -209,6 +209,16 @@ bool VideoView::handleKey(QKeyEvent *event, bool down)
 			}
 			return true;
 		}
+		if (event->key() == Qt::Key_R || event->key() == Qt::Key_W) {
+			if (!event->isAutoRepeat()) {
+				releaseAllKeys();
+				if (event->key() == Qt::Key_R)
+					emit reconnectRequested();
+				else
+					emit closeRequested();
+			}
+			return true;
+		}
 	}
 	if (event->isAutoRepeat())
 		return true; // the machine behind the device repeats a held key itself

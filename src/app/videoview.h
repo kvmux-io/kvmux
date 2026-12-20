@@ -13,9 +13,9 @@ class QVideoWidget;
 
 // The picture of one device, and the keyboard and mouse that go to it.
 //
-// While it has the focus, every key goes to the device, shortcuts and Tab included. Two
-// combinations stay local, because full screen has no menu to reach them otherwise:
-// Ctrl+Alt+Enter (full screen) and Ctrl+Alt+V (paste the clipboard's text).
+// While it has the focus, every key goes to the device, shortcuts and Tab included. A few
+// combinations with Ctrl+Alt stay local, because full screen has no menu to reach them otherwise:
+// Enter (full screen), V (paste the clipboard's text), R (connect again) and W (close).
 class VideoView : public QWidget {
 	Q_OBJECT
 public:
@@ -34,6 +34,8 @@ public:
 signals:
 	void fullScreenToggleRequested();
 	void pasteRequested();
+	void reconnectRequested();
+	void closeRequested();
 	void pointerMoved(const QPointF &position); // in this widget's coordinates
 
 protected:

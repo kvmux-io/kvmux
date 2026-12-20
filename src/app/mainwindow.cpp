@@ -19,6 +19,7 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent)
 	resize(520, 420);
 
 	m_list = new QListWidget(this);
+	m_list->setObjectName(QStringLiteral("deviceList"));
 	m_list->setAlternatingRowColors(true);
 	m_list->setSpacing(2);
 	setCentralWidget(m_list);

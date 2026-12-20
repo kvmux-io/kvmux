@@ -31,8 +31,11 @@ SessionWindow::SessionWindow(Device *device, QWidget *parent) : QMainWindow(pare
 	m_view->setFocus();
 	connect(m_view, &VideoView::fullScreenToggleRequested, this, &SessionWindow::toggleFullScreen);
 	connect(m_view, &VideoView::pasteRequested, this, &SessionWindow::pasteClipboard);
+	connect(m_view, &VideoView::reconnectRequested, this, &SessionWindow::reconnect);
+	connect(m_view, &VideoView::closeRequested, this, &SessionWindow::close);
 
 	m_status = new QLabel(this);
+	m_status->setObjectName(QStringLiteral("sessionStatus"));
 	statusBar()->addWidget(m_status, 1);
 	buildMenus();
 
@@ -75,6 +78,13 @@ SessionWindow::~SessionWindow()
 void SessionWindow::buildMenus()
 {
 	// No "&" accelerators: Alt belongs to the device.
+	QMenu *session = menuBar()->addMenu(tr("Session"));
+	QAction *again = session->addAction(tr("Reconnect"), this, &SessionWindow::reconnect);
+	again->setShortcut(QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_R));
+	session->addSeparator();
+	QAction *closeWindow = session->addAction(tr("Close"), this, &SessionWindow::close);
+	closeWindow->setShortcut(QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_W));
+
 	QMenu *view = menuBar()->addMenu(tr("View"));
 	QAction *fullScreen = view->addAction(tr("Full Screen"), this, &SessionWindow::toggleFullScreen);
 	fullScreen->setShortcut(QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_Return));
@@ -169,6 +179,13 @@ void SessionWindow::askAboutCertificate(const QByteArray &sha256, const QString 
 		return;
 	m_device->trustCertificate(sha256);
 	emit configChanged(m_device->config());
+	m_device->open();
+}
+
+void SessionWindow::reconnect()
+{
+	m_view->releaseAllKeys();
+	m_device->close();
 	m_device->open();
 }
 

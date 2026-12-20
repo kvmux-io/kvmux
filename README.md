@@ -57,6 +57,8 @@ In a device's window, while the picture has the focus, every key and the mouse g
 |---|---|
 | Ctrl+Alt+Enter | Full screen on and off |
 | Ctrl+Alt+V | Type the clipboard's text on the device |
+| Ctrl+Alt+R | Connect again, after a failure or a change on the device |
+| Ctrl+Alt+W | Close the session window |
 | Keys menu | Combinations such as Ctrl+Alt+Delete; whether the Windows key and Alt+Tab go to the device (Windows only so far) |
 | View menu | Small local pointer; which screen edge the full-screen bar uses |
 

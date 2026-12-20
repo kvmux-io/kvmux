@@ -15,7 +15,24 @@ namespace kvmux {
 DeviceStore::DeviceStore(const QString &path, QObject *parent)
 	: QObject(parent), m_path(path.isEmpty() ? defaultPath() : path)
 {
+	// The folder, not the file: a save replaces the file, and a watch on the old one would end.
+	QDir().mkpath(QFileInfo(m_path).absolutePath());
+	m_watcher.addPath(QFileInfo(m_path).absolutePath());
+	m_settle.setSingleShot(true);
+	m_settle.setInterval(100); // a writer may touch the folder several times for one save
+	connect(&m_watcher, &QFileSystemWatcher::directoryChanged, &m_settle, qOverload<>(&QTimer::start));
+	connect(&m_settle, &QTimer::timeout, this, &DeviceStore::fileMayHaveChanged);
 	load();
+}
+
+void DeviceStore::fileMayHaveChanged()
+{
+	QFile file(m_path);
+	const QByteArray now = file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
+	if (now == m_onDisk)
+		return; // our own save, or another file in the folder
+	load();
+	emit changed();
 }
 
 QString DeviceStore::defaultPath()
@@ -36,10 +53,12 @@ std::optional<DeviceConfig> DeviceStore::device(const QString &id) const
 void DeviceStore::load()
 {
 	m_devices.clear();
+	m_onDisk.clear();
 	QFile file(m_path);
 	if (!file.open(QIODevice::ReadOnly))
 		return;
-	const QJsonArray devices = QJsonDocument::fromJson(file.readAll()).object().value(QLatin1String("devices")).toArray();
+	m_onDisk = file.readAll();
+	const QJsonArray devices = QJsonDocument::fromJson(m_onDisk).object().value(QLatin1String("devices")).toArray();
 	for (const QJsonValue &value : devices) {
 		const QJsonObject object = value.toObject();
 		DeviceConfig config;
@@ -56,7 +75,7 @@ void DeviceStore::load()
 	}
 }
 
-bool DeviceStore::write() const
+bool DeviceStore::write()
 {
 	QJsonArray devices;
 	for (const DeviceConfig &config : m_devices) {
@@ -80,8 +99,12 @@ bool DeviceStore::write() const
 	QSaveFile file(m_path); // all or nothing: a crash cannot leave half a file
 	if (!file.open(QIODevice::WriteOnly))
 		return false;
-	file.write(QJsonDocument(QJsonObject{{QStringLiteral("devices"), devices}}).toJson());
-	return file.commit();
+	const QByteArray bytes = QJsonDocument(QJsonObject{{QStringLiteral("devices"), devices}}).toJson();
+	file.write(bytes);
+	if (!file.commit())
+		return false;
+	m_onDisk = bytes;
+	return true;
 }
 
 QString DeviceStore::save(DeviceConfig config)

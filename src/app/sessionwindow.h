@@ -32,6 +32,7 @@ private:
 	void updateStatus();
 	void toggleFullScreen();
 	void pasteClipboard();
+	void reconnect();
 
 	kvmux::Device *m_device = nullptr;
 	kvmux::VideoDecoder m_decoder;

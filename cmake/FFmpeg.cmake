@@ -39,9 +39,31 @@ else()
 	set(KVMUX_FFMPEG_DLLS "")
 endif()
 
-# Makes a target's executable runnable from its build folder on Windows: copies the FFmpeg DLLs
-# next to it, and lets windeployqt add the Qt DLLs and plugins. Nothing on other systems.
+# The compiler's own runtime DLLs (MSVC: vcruntime140.dll and the like). A Windows without them
+# refuses to start the program, with no message, so they go beside it too. They are taken from
+# the redistributable folder the Visual Studio command prompt names (VCToolsRedistDir).
+set(KVMUX_RUNTIME_DLLS "")
+if(MSVC AND DEFINED ENV{VCToolsRedistDir})
+	if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(ARM64|arm64|aarch64)$")
+		set(_kvmux_crt_arch arm64)
+	else()
+		set(_kvmux_crt_arch x64)
+	endif()
+	file(TO_CMAKE_PATH "$ENV{VCToolsRedistDir}" _kvmux_redist)
+	file(GLOB KVMUX_RUNTIME_DLLS "${_kvmux_redist}/${_kvmux_crt_arch}/Microsoft.VC*.CRT/*.dll")
+endif()
+if(MSVC AND NOT KVMUX_RUNTIME_DLLS)
+	message(STATUS "kvmux: the compiler's runtime DLLs were not found; the build runs only where they are installed")
+endif()
+
+# Makes a target's executable runnable from its build folder on Windows, also on a machine with
+# nothing installed: copies the FFmpeg DLLs and the compiler's runtime next to it, and lets
+# windeployqt add the Qt DLLs and plugins. Nothing on other systems.
 function(kvmux_deploy_runtime target)
+	foreach(dll IN LISTS KVMUX_RUNTIME_DLLS)
+		add_custom_command(TARGET ${target} POST_BUILD
+			COMMAND ${CMAKE_COMMAND} -E copy_if_different ${dll} $<TARGET_FILE_DIR:${target}>)
+	endforeach()
 	foreach(dll IN LISTS KVMUX_FFMPEG_DLLS)
 		add_custom_command(TARGET ${target} POST_BUILD
 			COMMAND ${CMAKE_COMMAND} -E copy_if_different ${dll} $<TARGET_FILE_DIR:${target}>)
