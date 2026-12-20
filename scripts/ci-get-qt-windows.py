@@ -4,6 +4,7 @@
 
     ci-get-qt-windows.py VERSION KIT OUTDIR [MODULE...]
     ci-get-qt-windows.py 6.12.1 msvc2022_64 C:/Qt qtwebsockets
+    ci-get-qt-windows.py 6.12.1 msvc2022_arm64 C:/Qt qtwebsockets
 
 The kit lands in OUTDIR/VERSION/KIT. Needs 7z on the path. Each file is checked against the
 SHA-1 the server publishes beside it.
@@ -31,7 +32,10 @@ def main() -> int:
     version, kit, out = sys.argv[1], sys.argv[2], Path(sys.argv[3])
     modules = sys.argv[4:]
     digits = version.replace(".", "")
-    base = f"https://download.qt.io/online/qtsdkrepository/windows_x86/desktop/qt6_{digits}/qt6_{digits}_{kit}"
+    # The kits that run on ARM64 are in a folder of their own, with all of a version in one place.
+    folder = f"windows_arm64/desktop/qt6_{digits}/qt6_{digits}" if kit.endswith("_arm64") \
+        else f"windows_x86/desktop/qt6_{digits}/qt6_{digits}_{kit}"
+    base = f"https://download.qt.io/online/qtsdkrepository/{folder}"
     wanted = {f"qt.qt6.{digits}.win64_{kit}"} | {f"qt.qt6.{digits}.addons.{m}.win64_{kit}" for m in modules}
     updates = fetch(f"{base}/Updates.xml").decode("utf-8")
     found = set()

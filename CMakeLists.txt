@@ -1,5 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 cmake_minimum_required(VERSION 3.24)
+# The oldest macOS the programs run on, which is the oldest that Qt 6.12 runs on. Without it a
+# build runs only on the macOS it was made on, or newer.
+set(CMAKE_OSX_DEPLOYMENT_TARGET 14.0 CACHE STRING "The oldest macOS to build for")
 project(kvmux VERSION 0.1.0 LANGUAGES CXX)
 if(APPLE)
 	enable_language(OBJCXX) # the picture's path to Metal
@@ -10,6 +13,10 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_AUTOMOC ON)
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
+if(UNIX AND NOT APPLE)
+	# Installed programs look for libraries shipped with them in the lib folder beside bin.
+	set(CMAKE_INSTALL_RPATH "$ORIGIN/../lib")
+endif()
 
 # Licence rule: only Qt modules that the open-source edition offers under the LGPL.
 # Every module is named here, and nowhere else, so an addition is a visible change.

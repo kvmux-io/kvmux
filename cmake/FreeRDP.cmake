@@ -3,10 +3,13 @@
 # FreeRDP (Apache-2.0) is what the RDP driver is built on. It is optional: without it kvmux
 # builds as before, with no "Windows Remote Desktop" device type.
 #
-# Linux and macOS: the system packages (freerdp3-dev; Homebrew's freerdp).
-# Windows: a FreeRDP 3 build from a package manager (vcpkg has one) or from source. Name its
-# folder, the one with bin/, lib/ and share/, in the environment variable KVMUX_FREERDP_DIR, or
-# in CMAKE_PREFIX_PATH. The DLLs in its bin/ are copied beside the programs.
+# Linux and macOS: the system packages (freerdp3-dev; Homebrew's freerdp), or a build of one's
+# own, as scripts/ci-build-freerdp.sh makes for the builds that ship.
+# Windows: a FreeRDP 3 build from a package manager (packaging/vcpkg has what vcpkg needs) or
+# from source.
+# A build of one's own is found when the environment variable KVMUX_FREERDP_DIR, or
+# CMAKE_PREFIX_PATH, names its folder: the one with bin/, lib/ and share/. On Windows the DLLs
+# in its bin/ are copied beside the programs.
 
 set(KVMUX_RDP "AUTO" CACHE STRING "The RDP driver, which needs FreeRDP 3: AUTO (when it is found), ON or OFF")
 set_property(CACHE KVMUX_RDP PROPERTY STRINGS AUTO ON OFF)

@@ -8,4 +8,5 @@ Its builds use these libraries, each under its own licence:
 - FFmpeg (an LGPL-2.1-or-later build), linked dynamically
 - QtKeychain (BSD-3-Clause)
 - zlib (Zlib)
-- FreeRDP (Apache-2.0), in builds with the RDP driver
+- FreeRDP (Apache-2.0), in builds with the RDP driver, and with it OpenSSL (Apache-2.0)
+  and, on Windows, cJSON (MIT)

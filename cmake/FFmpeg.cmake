@@ -4,7 +4,10 @@
 #
 # Windows: unless KVMUX_FFMPEG_DIR names an unpacked build (with include/, lib/, bin/),
 # a prebuilt LGPL shared build is downloaded at configure time, for x64 or for ARM64.
-# macOS and Linux: the system packages, found with pkg-config.
+# macOS and Linux: found with pkg-config, so the system packages, or a build of one's own
+# that PKG_CONFIG_PATH names.
+#
+# The builds that ship use a small FFmpeg made by scripts/ci-build-ffmpeg.sh, on every system.
 
 set(KVMUX_FFMPEG_DIR "" CACHE PATH "Unpacked FFmpeg build (include/, lib/, bin/); Windows only")
 # The package for the processor this build is for: x64, or ARM64. One dated build, checked by

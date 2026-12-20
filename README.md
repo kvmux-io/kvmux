@@ -30,7 +30,7 @@ for a power switch or a hardware KVM's port.
 | `src/cli` | `kvmux-cli`: the core without windows. `snapshot` saves one picture. |
 | `src/app` | `kvmux`: the GUI. |
 | `branding` | The logo and every icon made from it, with its own notes on use and rights. |
-| `packaging` | What a system needs to list the program: the Linux desktop entry. |
+| `packaging` | What a system or a package needs: the Linux desktop entry, the macOS disk image's layout, the Windows libraries' manifest for vcpkg. |
 
 ## Video
 
@@ -72,6 +72,21 @@ macOS and Linux:
 KVMUX_QT_DIR=/path/to/Qt/6.x/<kit> cmake --preset unix
 cmake --build --preset unix
 ```
+
+On Linux, `cmake --install build/unix --prefix <folder>` adds the desktop entry and the icons.
+
+### The builds that ship
+
+The automatic builds (`.github/workflows/build.yml`) make Linux x64, Windows x64, Windows ARM64
+and macOS (Apple Silicon, macOS 14 or later), each with the same two libraries of its own
+making, so that none depends on what a system or a package manager offers:
+
+- a small LGPL FFmpeg that decodes only H.264, H.265 and MJPEG (`scripts/ci-build-ffmpeg.sh`);
+- FreeRDP with only its libraries (`scripts/ci-build-freerdp.sh`; on Windows from vcpkg, with
+  the manifest and triplets in `packaging/vcpkg`).
+
+The scripts run on a developer's machine too: each takes the folder to install into, which is
+then named in `PKG_CONFIG_PATH` (its `lib/pkgconfig`) and in `KVMUX_FREERDP_DIR`.
 
 ## Run
 

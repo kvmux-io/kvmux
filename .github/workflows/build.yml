@@ -3,8 +3,13 @@
 # A push to main builds Linux only: it is the cheapest check that the tree still builds. All
 # three run for a tag that starts with "v", and when the workflow is started by hand.
 #
+# Every build ships the same two libraries of its own making, so that none depends on what a
+# system or a package manager happens to offer: a small LGPL FFmpeg that only decodes what kvmux
+# shows (scripts/ci-build-ffmpeg.sh), and FreeRDP for the RDP driver (scripts/ci-build-freerdp.sh;
+# on Windows from vcpkg, see packaging/vcpkg). Both are built once and kept in a cache.
+#
 # For a tag that starts with "v" the macOS app is also signed with a Developer ID certificate
-# and notarized by Apple (the job sign-macos). The Windows build is not signed yet.
+# and notarized by Apple (the job sign-macos). The Windows builds are not signed yet.
 name: build
 
 on:
@@ -38,8 +43,18 @@ jobs:
       - name: Packages
         run: |
           sudo apt-get update
-          sudo apt-get install -y ninja-build pkg-config libavcodec-dev libavutil-dev libswscale-dev \
-            libsecret-1-dev libxkbcommon-dev libgl1-mesa-dev zlib1g-dev freerdp3-dev
+          sudo apt-get install -y ninja-build pkg-config nasm libva-dev libdrm-dev libx11-dev libssl-dev \
+            libsecret-1-dev libxkbcommon-dev libgl1-mesa-dev zlib1g-dev
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        id: deps
+        with:
+          path: ~/deps
+          key: deps-linux-${{ runner.arch }}-${{ hashFiles('scripts/ci-build-ffmpeg.sh', 'scripts/ci-build-freerdp.sh') }}
+      - name: FFmpeg and FreeRDP
+        if: steps.deps.outputs.cache-hit != 'true'
+        run: |
+          scripts/ci-build-ffmpeg.sh "$HOME/deps"
+          scripts/ci-build-freerdp.sh "$HOME/deps"
       - uses: jurplel/install-qt-action@b344308e4483fc892e0d27b3cd1b173ebdd95f06 # v4
         with:
           version: ${{ env.QT_VERSION }}
@@ -47,54 +62,124 @@ jobs:
           cache: true
       - name: Build
         run: |
-          export KVMUX_QT_DIR="$QT_ROOT_DIR"
-          cmake --preset unix
+          export KVMUX_QT_DIR="$QT_ROOT_DIR" KVMUX_FREERDP_DIR="$HOME/deps"
+          export PKG_CONFIG_PATH="$HOME/deps/lib/pkgconfig"
+          cmake --preset unix -DKVMUX_RDP=ON -DCMAKE_BUILD_RPATH="$HOME/deps/lib"
           cmake --build --preset unix
       - name: Run it once
         run: ./build/unix/bin/kvmux-cli devices
+      # The programs, the desktop entry and the icons as they install, with FFmpeg and FreeRDP in
+      # lib beside them. Qt is not in it yet: a system needs Qt 6.12 to run this.
+      - name: Package
+        run: |
+          cmake --install build/unix --prefix stage/kvmux --strip
+          mkdir -p stage/kvmux/lib
+          cp -a "$HOME"/deps/lib/lib{avcodec,avutil,swscale,winpr3,freerdp3,freerdp-client3}.so* stage/kvmux/lib/
+          cp LICENSE NOTICE stage/kvmux/
+          # It must run with the libraries inside it, so the built ones step aside for the try.
+          mv "$HOME/deps" "$HOME/deps.aside"
+          LD_LIBRARY_PATH="$QT_ROOT_DIR/lib" stage/kvmux/bin/kvmux-cli devices
+          if LD_LIBRARY_PATH="$QT_ROOT_DIR/lib" ldd stage/kvmux/bin/kvmux stage/kvmux/bin/kvmux-cli | grep -E 'not found|/deps'; then
+            echo "The package still uses a library from this machine"; exit 1
+          fi
+          mv "$HOME/deps.aside" "$HOME/deps"
+          ls -l stage/kvmux/lib
+          tar -czf kvmux-linux-x64.tar.gz -C stage kvmux
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: kvmux-linux-x64
-          path: build/unix/bin
+          path: kvmux-linux-x64.tar.gz
 
+  # Windows, once for x64 and once for ARM64, each built on a machine of its own kind.
   windows:
     if: github.event_name != 'push' || startsWith(github.ref, 'refs/tags/')
-    runs-on: windows-2022
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: x64, runner: windows-2022, vs: amd64, kit: msvc2022_64 }
+          - { arch: arm64, runner: windows-11-arm, vs: arm64, kit: msvc2022_arm64 }
+    runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
       - uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1
+        with:
+          arch: ${{ matrix.vs }}
       # The usual Qt install action cannot find Qt 6.12 for Windows, so a script gets the kit.
       - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         id: qt
         with:
           path: C:\Qt
-          key: qt-${{ env.QT_VERSION }}-msvc2022_64-${{ hashFiles('scripts/ci-get-qt-windows.py') }}
+          key: qt-${{ env.QT_VERSION }}-${{ matrix.kit }}-${{ hashFiles('scripts/ci-get-qt-windows.py') }}
       - name: Qt
         if: steps.qt.outputs.cache-hit != 'true'
-        run: python scripts/ci-get-qt-windows.py ${{ env.QT_VERSION }} msvc2022_64 C:\Qt qtwebsockets
+        run: python scripts/ci-get-qt-windows.py ${{ env.QT_VERSION }} ${{ matrix.kit }} C:\Qt qtwebsockets
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        id: ffmpeg
+        with:
+          path: C:\deps\ffmpeg
+          key: ffmpeg-windows-${{ matrix.arch }}-${{ hashFiles('scripts/ci-build-ffmpeg.sh') }}
+      # FFmpeg's own build needs a Unix shell and make; the compiler stays Microsoft's.
+      - uses: msys2/setup-msys2@44f5200f40cc9c28b5d3fdc83540783f92d61f5e # v2.35.0
+        if: steps.ffmpeg.outputs.cache-hit != 'true'
+        with:
+          msystem: MSYS
+          path-type: inherit
+          install: make diffutils nasm perl
+      - name: FFmpeg
+        if: steps.ffmpeg.outputs.cache-hit != 'true'
+        shell: msys2 {0}
+        run: scripts/ci-build-ffmpeg.sh /c/deps/ffmpeg ${{ matrix.arch }}
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        id: freerdp
+        with:
+          path: C:\deps\vcpkg
+          key: freerdp-windows-${{ matrix.arch }}-${{ hashFiles('packaging/vcpkg/**') }}
+      - name: FreeRDP
+        if: steps.freerdp.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          $vcpkg = $env:VCPKG_INSTALLATION_ROOT
+          if (-not $vcpkg -or -not (Test-Path "$vcpkg\vcpkg.exe")) {
+            # A machine without vcpkg gets one.
+            git clone https://github.com/microsoft/vcpkg C:\vcpkg-own
+            & C:\vcpkg-own\bootstrap-vcpkg.bat -disableMetrics
+            $vcpkg = 'C:\vcpkg-own'
+          }
+          $triplet = 'kvmux-${{ matrix.arch }}-windows'
+          & "$vcpkg\vcpkg.exe" install --triplet $triplet --host-triplet $triplet `
+            --overlay-triplets=packaging/vcpkg/triplets `
+            --x-manifest-root=packaging/vcpkg --x-install-root=C:\deps\vcpkg
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: Build
         shell: cmd
         run: |
-          set KVMUX_QT_DIR=C:\Qt\%QT_VERSION%\msvc2022_64
-          cmake --preset windows-msvc -DKVMUX_RDP=OFF
+          set KVMUX_QT_DIR=C:\Qt\%QT_VERSION%\${{ matrix.kit }}
+          set KVMUX_FREERDP_DIR=C:\deps\vcpkg\kvmux-${{ matrix.arch }}-windows
+          cmake --preset windows-msvc -DKVMUX_RDP=ON -DKVMUX_FFMPEG_DIR=C:/deps/ffmpeg || exit /b 1
           cmake --build --preset windows-msvc
       - name: Run it once
-        run: build\windows-msvc\bin\kvmux-cli.exe devices
+        run: |
+          build\windows-msvc\bin\kvmux-cli.exe devices
+          Get-ChildItem build\windows-msvc\bin\*.dll | Select-Object Name, Length
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: kvmux-windows-x64
+          name: kvmux-windows-${{ matrix.arch }}
           path: |
             build/windows-msvc/bin
             !build/windows-msvc/bin/**/*.pdb
             !build/windows-msvc/bin/**/*.ilk
 
-  # The macOS app as it ships, not yet signed: with its own LGPL build of FFmpeg, since Homebrew's
-  # is a GPL build, and without the RDP driver, since Homebrew's FreeRDP brings that FFmpeg along.
+  # The macOS app as it ships, not yet signed, for Apple Silicon. Homebrew's FFmpeg is a GPL
+  # build, and its FreeRDP brings that FFmpeg along, so neither comes from there.
   macos:
     if: github.event_name != 'push' || startsWith(github.ref, 'refs/tags/')
     runs-on: macos-latest
+    env:
+      # The oldest macOS the app runs on; the libraries are built for the same.
+      MACOSX_DEPLOYMENT_TARGET: '14.0'
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -102,13 +187,15 @@ jobs:
       - name: Packages
         run: brew install ninja pkg-config
       - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
-        id: ffmpeg
+        id: deps
         with:
-          path: ~/ffmpeg
-          key: ffmpeg-macos-${{ runner.arch }}-${{ hashFiles('scripts/ci-build-ffmpeg-macos.sh') }}
-      - name: FFmpeg
-        if: steps.ffmpeg.outputs.cache-hit != 'true'
-        run: scripts/ci-build-ffmpeg-macos.sh "$HOME/ffmpeg"
+          path: ~/deps
+          key: deps-macos-${{ runner.arch }}-${{ hashFiles('scripts/ci-build-ffmpeg.sh', 'scripts/ci-build-freerdp.sh') }}
+      - name: FFmpeg and FreeRDP
+        if: steps.deps.outputs.cache-hit != 'true'
+        run: |
+          scripts/ci-build-ffmpeg.sh "$HOME/deps"
+          scripts/ci-build-freerdp.sh "$HOME/deps"
       - uses: jurplel/install-qt-action@b344308e4483fc892e0d27b3cd1b173ebdd95f06 # v4
         with:
           version: ${{ env.QT_VERSION }}
@@ -116,32 +203,52 @@ jobs:
           cache: true
       - name: Build
         run: |
-          export KVMUX_QT_DIR="$QT_ROOT_DIR"
-          export PKG_CONFIG_PATH="$HOME/ffmpeg/lib/pkgconfig"
-          cmake --preset unix -DKVMUX_RDP=OFF -DCMAKE_BUILD_RPATH="$HOME/ffmpeg/lib"
+          export KVMUX_QT_DIR="$QT_ROOT_DIR" KVMUX_FREERDP_DIR="$HOME/deps"
+          export PKG_CONFIG_PATH="$HOME/deps/lib/pkgconfig"
+          cmake --preset unix -DKVMUX_RDP=ON -DCMAKE_BUILD_RPATH="$HOME/deps/lib"
           cmake --build --preset unix
       - name: Run it once
         run: ./build/unix/bin/kvmux-cli devices
-      - name: Put Qt, FFmpeg and the command-line program into the app
+      - name: Put Qt, the libraries and the command-line program into the app
         run: |
           app=build/unix/bin/kvmux.app
           cp build/unix/bin/kvmux-cli "$app/Contents/MacOS/"
-          "$QT_ROOT_DIR/bin/macdeployqt" "$app" -executable="$app/Contents/MacOS/kvmux-cli" -libpath="$HOME/ffmpeg/lib"
+          "$QT_ROOT_DIR/bin/macdeployqt" "$app" -executable="$app/Contents/MacOS/kvmux-cli" -libpath="$HOME/deps/lib"
           # Nothing in the app may still point at this machine's Homebrew or home folder.
           if find "$app" -type f \( -name '*.dylib' -o -perm +111 \) -exec otool -L {} + | grep -E '/opt/homebrew|/usr/local/|/Users/'; then
             echo "The app still uses a library from this machine"; exit 1
           fi
+          # Nor may any part of it need a newer macOS than the app says it runs on.
+          newer=$(find "$app" -type f \( -name '*.dylib' -o -perm +111 \) -exec vtool -show-build {} + 2>/dev/null \
+            | awk '/minos/ && $2 + 0 > 14.4 {print}')
+          if [ -n "$newer" ]; then echo "A part of the app needs a newer macOS: $newer"; exit 1; fi
           codesign --force --deep --sign - "$app"
-          # And it must run with the FFmpeg inside it, so the built one steps aside for the try.
-          mv "$HOME/ffmpeg" "$HOME/ffmpeg.aside"
+          # And it must run with the libraries inside it, so the built ones step aside for the try.
+          mv "$HOME/deps" "$HOME/deps.aside"
           "$app/Contents/MacOS/kvmux-cli" devices
-          mv "$HOME/ffmpeg.aside" "$HOME/ffmpeg"
-          ls "$app/Contents/Frameworks"
+          mv "$HOME/deps.aside" "$HOME/deps"
+          ls -l "$app/Contents/Frameworks"
           ditto -c -k --keepParent "$app" kvmux-macos-unsigned.zip
+      # How the disk image looks when opened: the background, and where the two icons are. A
+      # tool lays out an image here, and only the two files that hold the layout are kept; the
+      # signing job puts them into the image it makes, and so needs no tool of anyone else's.
+      - name: The disk image's layout
+        run: |
+          python3 -m venv "$RUNNER_TEMP/dmg"
+          "$RUNNER_TEMP/dmg/bin/pip" install --quiet dmgbuild==2.0.0
+          "$RUNNER_TEMP/dmg/bin/dmgbuild" -s packaging/macos/dmg-settings.py -D app=build/unix/bin/kvmux.app \
+            -D background=branding/installer/macos/dmg-background-660x400.png kvmux "$RUNNER_TEMP/layout.dmg"
+          mkdir "$RUNNER_TEMP/layout" dmg-layout
+          hdiutil attach -nobrowse -readonly -mountpoint "$RUNNER_TEMP/layout" "$RUNNER_TEMP/layout.dmg"
+          cp "$RUNNER_TEMP/layout/.DS_Store" "$RUNNER_TEMP/layout/.background.tiff" dmg-layout/
+          hdiutil detach "$RUNNER_TEMP/layout"
+          tar -cf kvmux-dmg-layout.tar -C dmg-layout .DS_Store .background.tiff
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: kvmux-macos-arm64-unsigned
-          path: kvmux-macos-unsigned.zip
+          path: |
+            kvmux-macos-unsigned.zip
+            kvmux-dmg-layout.tar
 
   # Signs the macOS app with the Developer ID certificate and has Apple notarize it. Only for a
   # release tag: the certificate and the notarization key are in the environment "release",
@@ -211,6 +318,7 @@ jobs:
           # The disk image people download: the app and a link to Applications, signed and
           # notarized as well, so that it opens without a warning.
           mkdir image && cp -R kvmux.app image/ && ln -s /Applications image/Applications
+          tar -xf kvmux-dmg-layout.tar -C image # the background, and where the icons are
           identity=$(security find-identity -v -p codesigning "$RUNNER_TEMP/signing.keychain-db" | awk -F'"' '/Developer ID Application/ {print $2; exit}')
           dmg="kvmux-${GITHUB_REF_NAME#v}-macos-arm64.dmg"
           hdiutil create -volname kvmux -srcfolder image -ov -format UDZO "$dmg"
