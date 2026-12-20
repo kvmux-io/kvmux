@@ -55,16 +55,19 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: ilammy/msvc-dev-cmd@v1
-      - uses: jurplel/install-qt-action@v4
+      # The usual Qt install action cannot find Qt 6.12 for Windows, so a script gets the kit.
+      - uses: actions/cache@v4
+        id: qt
         with:
-          version: ${{ env.QT_VERSION }}
-          arch: win64_msvc2022_64
-          modules: qtwebsockets
-          cache: true
+          path: C:\Qt
+          key: qt-${{ env.QT_VERSION }}-msvc2022_64-${{ hashFiles('scripts/ci-get-qt-windows.py') }}
+      - name: Qt
+        if: steps.qt.outputs.cache-hit != 'true'
+        run: python scripts/ci-get-qt-windows.py ${{ env.QT_VERSION }} msvc2022_64 C:\Qt qtwebsockets
       - name: Build
         shell: cmd
         run: |
-          set KVMUX_QT_DIR=%QT_ROOT_DIR%
+          set KVMUX_QT_DIR=C:\Qt\%QT_VERSION%\msvc2022_64
           cmake --preset windows-msvc -DKVMUX_RDP=OFF
           cmake --build --preset windows-msvc
       - name: Run it once
@@ -79,7 +82,7 @@ jobs:
 
   macos:
     if: github.event_name != 'push' || startsWith(github.ref, 'refs/tags/')
-    runs-on: macos-14
+    runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
       - name: Packages
