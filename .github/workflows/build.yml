@@ -15,6 +15,12 @@ on:
     paths-ignore: ['**.md']
   workflow_dispatch:
 
+# The builds only read the repository. No job here has a secret: a job that signs gets its
+# secrets from an environment that only release tags may use, never from the repository's own.
+# Other people's actions are named by commit, so a moved tag cannot change what runs.
+permissions:
+  contents: read
+
 concurrency:
   group: build-${{ github.ref }}
   cancel-in-progress: true
@@ -26,13 +32,15 @@ jobs:
   linux:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
       - name: Packages
         run: |
           sudo apt-get update
           sudo apt-get install -y ninja-build pkg-config libavcodec-dev libavutil-dev libswscale-dev \
             libsecret-1-dev libxkbcommon-dev libgl1-mesa-dev zlib1g-dev freerdp3-dev
-      - uses: jurplel/install-qt-action@v4
+      - uses: jurplel/install-qt-action@b344308e4483fc892e0d27b3cd1b173ebdd95f06 # v4
         with:
           version: ${{ env.QT_VERSION }}
           modules: qtwebsockets
@@ -44,7 +52,7 @@ jobs:
           cmake --build --preset unix
       - name: Run it once
         run: ./build/unix/bin/kvmux-cli devices
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: kvmux-linux-x64
           path: build/unix/bin
@@ -53,10 +61,12 @@ jobs:
     if: github.event_name != 'push' || startsWith(github.ref, 'refs/tags/')
     runs-on: windows-2022
     steps:
-      - uses: actions/checkout@v4
-      - uses: ilammy/msvc-dev-cmd@v1
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1
       # The usual Qt install action cannot find Qt 6.12 for Windows, so a script gets the kit.
-      - uses: actions/cache@v4
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         id: qt
         with:
           path: C:\Qt
@@ -72,7 +82,7 @@ jobs:
           cmake --build --preset windows-msvc
       - name: Run it once
         run: build\windows-msvc\bin\kvmux-cli.exe devices
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: kvmux-windows-x64
           path: |
@@ -84,11 +94,13 @@ jobs:
     if: github.event_name != 'push' || startsWith(github.ref, 'refs/tags/')
     runs-on: macos-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
       - name: Packages
         # Homebrew's FFmpeg is a GPL build: fine to check that kvmux builds, not to ship.
         run: brew install ninja pkg-config ffmpeg freerdp
-      - uses: jurplel/install-qt-action@v4
+      - uses: jurplel/install-qt-action@b344308e4483fc892e0d27b3cd1b173ebdd95f06 # v4
         with:
           version: ${{ env.QT_VERSION }}
           modules: qtwebsockets
@@ -105,7 +117,7 @@ jobs:
           "$QT_ROOT_DIR/bin/macdeployqt" build/unix/bin/kvmux.app
           codesign --force --deep --sign - build/unix/bin/kvmux.app
           ditto -c -k --keepParent build/unix/bin/kvmux.app kvmux-macos.zip
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: kvmux-macos-arm64
           path: kvmux-macos.zip
