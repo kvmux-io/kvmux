@@ -63,6 +63,15 @@ SessionWindow::SessionWindow(Device *device, QWidget *parent) : QMainWindow(pare
 	device->open();
 }
 
+SessionWindow::~SessionWindow()
+{
+	// The device is a child, so it would close only after this window's own members are gone,
+	// and its last state change would reach slots that use them (the decoder): close it now,
+	// in silence.
+	m_device->blockSignals(true);
+	m_device->close();
+}
+
 void SessionWindow::buildMenus()
 {
 	// No "&" accelerators: Alt belongs to the device.

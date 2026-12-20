@@ -16,6 +16,7 @@ class SessionWindow : public QMainWindow {
 	Q_OBJECT
 public:
 	explicit SessionWindow(kvmux::Device *device, QWidget *parent = nullptr);
+	~SessionWindow() override;
 
 signals:
 	// The person changed something worth keeping (so far: trusted a certificate).
