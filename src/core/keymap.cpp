@@ -6,9 +6,8 @@ namespace kvmux {
 
 namespace {
 
-#if !defined(Q_OS_MACOS)
 // PC scancode set 1, 0x00 to 0x58 -> HID usage. Linux's evdev codes are the same numbers in this
-// range, so Windows and Linux share the table.
+// range, so Windows and Linux share the table; every system uses it backwards (see below).
 const quint8 kSet1[0x59] = {
 	/*00*/ 0x00, 0x29, 0x1E, 0x1F, 0x20, 0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27, 0x2D, 0x2E, 0x2A, 0x2B,
 	/*10*/ 0x14, 0x1A, 0x08, 0x15, 0x17, 0x1C, 0x18, 0x0C, 0x12, 0x13, 0x2F, 0x30, 0x28, 0xE0, 0x04, 0x16,
@@ -17,7 +16,6 @@ const quint8 kSet1[0x59] = {
 	/*40*/ 0x3F, 0x40, 0x41, 0x42, 0x43, 0x53, 0x47, 0x5F, 0x60, 0x61, 0x56, 0x5C, 0x5D, 0x5E, 0x57, 0x59,
 	/*50*/ 0x5A, 0x5B, 0x62, 0x63, 0x00, 0x00, 0x64, 0x44, 0x45,
 };
-#endif
 
 struct Pair {
 	quint16 from;
@@ -103,6 +101,128 @@ quint16 fromNative(quint32 scanCode, quint32)
 quint16 hidUsageFromNativeKey(quint32 nativeScanCode, quint32 nativeVirtualKey)
 {
 	return fromNative(nativeScanCode, nativeVirtualKey);
+}
+
+namespace {
+
+// Set 1 codes that follow an E0 prefix -> HID usage.
+const Pair kSet1Extended[] = {
+	{0x1C, 0x58}, {0x1D, 0xE4}, {0x35, 0x54}, {0x37, 0x46}, {0x38, 0xE6}, {0x47, 0x4A}, {0x48, 0x52},
+	{0x49, 0x4B}, {0x4B, 0x50}, {0x4D, 0x4F}, {0x4F, 0x4D}, {0x50, 0x51}, {0x51, 0x4E}, {0x52, 0x49},
+	{0x53, 0x4C}, {0x5B, 0xE3}, {0x5C, 0xE7}, {0x5D, 0x65},
+};
+
+struct Keysym {
+	quint8 usage;
+	quint32 keysym;
+};
+
+// Keys that are not a printable character. Letters, digits and punctuation come from kUsAscii.
+const Keysym kKeysyms[] = {
+	{0x28, 0xFF0D}, {0x29, 0xFF1B}, {0x2A, 0xFF08}, {0x2B, 0xFF09}, {0x39, 0xFFE5},
+	{0x3A, 0xFFBE}, {0x3B, 0xFFBF}, {0x3C, 0xFFC0}, {0x3D, 0xFFC1}, {0x3E, 0xFFC2}, {0x3F, 0xFFC3},
+	{0x40, 0xFFC4}, {0x41, 0xFFC5}, {0x42, 0xFFC6}, {0x43, 0xFFC7}, {0x44, 0xFFC8}, {0x45, 0xFFC9},
+	{0x46, 0xFF61}, {0x47, 0xFF14}, {0x48, 0xFF13}, {0x49, 0xFF63}, {0x4A, 0xFF50}, {0x4B, 0xFF55},
+	{0x4C, 0xFFFF}, {0x4D, 0xFF57}, {0x4E, 0xFF56}, {0x4F, 0xFF53}, {0x50, 0xFF51}, {0x51, 0xFF54},
+	{0x52, 0xFF52}, {0x53, 0xFF7F}, {0x54, 0xFFAF}, {0x55, 0xFFAA}, {0x56, 0xFFAD}, {0x57, 0xFFAB},
+	{0x58, 0xFF8D}, {0x59, 0xFFB1}, {0x5A, 0xFFB2}, {0x5B, 0xFFB3}, {0x5C, 0xFFB4}, {0x5D, 0xFFB5},
+	{0x5E, 0xFFB6}, {0x5F, 0xFFB7}, {0x60, 0xFFB8}, {0x61, 0xFFB9}, {0x62, 0xFFB0}, {0x63, 0xFFAE},
+	{0x65, 0xFF67},
+	{0xE0, 0xFFE3}, {0xE1, 0xFFE1}, {0xE2, 0xFFE9}, {0xE3, 0xFFEB},
+	{0xE4, 0xFFE4}, {0xE5, 0xFFE2}, {0xE6, 0xFFEA}, {0xE7, 0xFFEC},
+};
+
+// US layout: the characters of the keys 0x2C (space) to 0x38 (slash), plain and with Shift.
+// 0x32 is the extra key of non-US keyboards, which has no character here.
+const char kUsPlain[] = " -=[]\\\0;'`,./";
+const char kUsShift[] = " _+{}|\0:\"~<>?";
+const char kUsDigitShift[] = "!@#$%^&*()";
+
+} // namespace
+
+bool pcScancodeFromHidUsage(quint16 usage, quint8 *code, bool *extended)
+{
+	if (!usage)
+		return false;
+	for (const Pair &pair : kSet1Extended) {
+		if (pair.usage == usage) {
+			*code = quint8(pair.from);
+			*extended = true;
+			return true;
+		}
+	}
+	for (size_t i = 1; i < std::size(kSet1); ++i) {
+		if (kSet1[i] == usage) {
+			*code = quint8(i);
+			*extended = false;
+			return true;
+		}
+	}
+	return false;
+}
+
+quint32 x11KeysymFromHidUsage(quint16 usage)
+{
+	if (usage >= 0x04 && usage <= 0x1D)
+		return quint32('a' + (usage - 0x04));
+	if (usage >= 0x1E && usage <= 0x26)
+		return quint32('1' + (usage - 0x1E));
+	if (usage == 0x27)
+		return '0';
+	if (usage >= 0x2C && usage <= 0x38)
+		return quint32(uchar(kUsPlain[usage - 0x2C]));
+	for (const Keysym &entry : kKeysyms) {
+		if (entry.usage == usage)
+			return entry.keysym;
+	}
+	return 0;
+}
+
+bool hidUsageForAscii(char character, quint16 *usage, bool *shift)
+{
+	*shift = false;
+	if (character == '\n' || character == '\r') {
+		*usage = Hid::Enter;
+		return true;
+	}
+	if (character == '\t') {
+		*usage = Hid::Tab;
+		return true;
+	}
+	if (character >= 'a' && character <= 'z') {
+		*usage = quint16(0x04 + (character - 'a'));
+		return true;
+	}
+	if (character >= 'A' && character <= 'Z') {
+		*usage = quint16(0x04 + (character - 'A'));
+		*shift = true;
+		return true;
+	}
+	if (character >= '1' && character <= '9') {
+		*usage = quint16(0x1E + (character - '1'));
+		return true;
+	}
+	if (character == '0') {
+		*usage = 0x27;
+		return true;
+	}
+	for (int i = 0; i < 10; ++i) {
+		if (kUsDigitShift[i] == character) {
+			*usage = quint16(0x1E + i);
+			*shift = true;
+			return true;
+		}
+	}
+	if (!character)
+		return false;
+	for (int i = 0; i <= 0x38 - 0x2C; ++i) {
+		if (kUsPlain[i] == character || kUsShift[i] == character) {
+			*usage = quint16(0x2C + i);
+			*shift = kUsPlain[i] != character;
+			return true;
+		}
+	}
+	return false;
 }
 
 } // namespace kvmux

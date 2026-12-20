@@ -21,4 +21,18 @@ enum : quint16 {
 // for a keyboard plugged into it.
 quint16 hidUsageFromNativeKey(quint32 nativeScanCode, quint32 nativeVirtualKey);
 
+// The other direction, for drivers whose protocol does not speak HID.
+
+// The PC keyboard scancode (set 1) of a key, which QEMU and RDP take. extended: the code follows
+// an E0 prefix. False when the key has none.
+bool pcScancodeFromHidUsage(quint16 usage, quint8 *code, bool *extended);
+
+// The X11 keysym a US keyboard gives for the key without Shift, for VNC servers that take only
+// keysyms. 0 when the key has none here.
+quint32 x11KeysymFromHidUsage(quint16 usage);
+
+// The key that types an ASCII character on a US keyboard, and whether it needs Shift. For typing
+// text on a machine key by key; the result is right only if that machine uses the US layout.
+bool hidUsageForAscii(char character, quint16 *usage, bool *shift);
+
 } // namespace kvmux

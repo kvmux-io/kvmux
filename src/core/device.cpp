@@ -1,5 +1,8 @@
 #include "core/device.h"
 
+#include "core/tlstrust.h"
+
+#include <QSslError>
 #include <QTimer>
 
 namespace kvmux {
@@ -36,6 +39,19 @@ void Device::tapKeys(const QList<quint16> &hidUsages)
 void Device::trustCertificate(const QByteArray &sha256)
 {
 	m_config.tlsFingerprint = sha256;
+}
+
+bool Device::acceptTlsErrors(const QList<QSslError> &errors)
+{
+	QByteArray presented;
+	QString details;
+	if (tlsErrorsAcceptable(m_config, errors, &presented, &details))
+		return true;
+	if (!m_certificateRejected) {
+		m_certificateRejected = true;
+		emit certificateRejected(presented, details);
+	}
+	return false;
 }
 
 void Device::setState(State state, const QString &message)

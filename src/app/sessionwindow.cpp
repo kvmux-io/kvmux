@@ -19,7 +19,7 @@
 
 using namespace kvmux;
 
-SessionWindow::SessionWindow(Device *device, QWidget *parent) : QMainWindow(parent), m_device(device)
+SessionWindow::SessionWindow(Device *device, QWidget *parent) : QMainWindow(parent), m_device(device), m_feed(device)
 {
 	device->setParent(this);
 	setAttribute(Qt::WA_DeleteOnClose);
@@ -47,10 +47,7 @@ SessionWindow::SessionWindow(Device *device, QWidget *parent) : QMainWindow(pare
 			m_bar->pointerAt(position);
 	});
 
-	// Packets go straight to the decoder's queue; pictures come back coalesced.
-	connect(device, &Device::videoPacket, &m_decoder, &VideoDecoder::push, Qt::DirectConnection);
-	connect(device, &Device::videoReset, &m_decoder, &VideoDecoder::reset, Qt::DirectConnection);
-	connect(&m_decoder, &VideoDecoder::frameReady, this, [this] { m_view->showFrame(m_decoder.latestFrame()); });
+	connect(&m_feed, &VideoFeed::frameReady, this, [this] { m_view->showFrame(m_feed.latestFrame()); });
 	connect(device, &Device::stateChanged, this, &SessionWindow::updateStatus);
 	connect(device, &Device::stateChanged, this, &SessionWindow::stateChanged);
 	// Queued: the question must not open in the middle of the failing connection.
@@ -69,7 +66,7 @@ SessionWindow::SessionWindow(Device *device, QWidget *parent) : QMainWindow(pare
 SessionWindow::~SessionWindow()
 {
 	// The device is a child, so it would close only after this window's own members are gone,
-	// and its last state change would reach slots that use them (the decoder): close it now,
+	// and its last state change would reach slots that use them (the video feed): close it now,
 	// in silence.
 	m_device->blockSignals(true);
 	m_device->close();
@@ -211,13 +208,13 @@ void SessionWindow::updateStatus()
 	if (!m_device->stateMessage().isEmpty())
 		text += QStringLiteral(": ") + m_device->stateMessage();
 
-	const VideoDecoder::Stats stats = m_decoder.stats();
+	const VideoFeed::Stats stats = m_feed.stats();
 	const qint64 elapsed = m_statusClock.restart();
 	const QSize picture = m_view->pictureSize();
 	if (m_device->state() == Device::State::Connected && picture.isValid() && elapsed > 0) {
 		const double rate = (stats.frames - m_lastFrames) * 1000.0 / elapsed;
 		text += QStringLiteral("   %1x%2   %3 fps   %4").arg(picture.width()).arg(picture.height())
-					.arg(rate, 0, 'f', 0).arg(m_decoder.decoderName());
+					.arg(rate, 0, 'f', 0).arg(m_feed.description());
 		if (stats.dropped || stats.errors)
 			text += tr("   dropped %1, errors %2").arg(stats.dropped).arg(stats.errors);
 	}

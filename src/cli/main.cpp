@@ -24,7 +24,7 @@
 #include "core/driverregistry.h"
 #include "core/secretstore.h"
 #include "core/tlstrust.h"
-#include "core/videodecoder.h"
+#include "core/videofeed.h"
 
 #include <QCommandLineParser>
 #include <QCoreApplication>
@@ -182,7 +182,7 @@ int main(int argc, char *argv[])
 	const quint64 wantedFrames = qMax(1, parser.value(QStringLiteral("frames")).toInt());
 	const bool trust = parser.isSet(QStringLiteral("trust"));
 
-	VideoDecoder decoder;
+	VideoFeed *feed = nullptr; // made with the device
 	Device *device = nullptr;
 	QElapsedTimer clock;
 	clock.start();
@@ -213,6 +213,51 @@ int main(int argc, char *argv[])
 		if (outPath.isEmpty())
 			QTimer::singleShot(inputTime + settle, &app, [] { QCoreApplication::exit(0); });
 	};
+
+	// A device that sends pictures only when the screen changes (VNC) may never send the next
+	// one: when none came for a second, the newest is the answer.
+	QTimer quiet;
+	quiet.setSingleShot(true);
+	quiet.setInterval(1000);
+	bool pictureSaved = false;
+
+	const auto onFrame = [&](bool screenIsQuiet) {
+		if (!feed || pictureSaved)
+			return;
+		const VideoFrame frame = feed->latestFrame();
+		const VideoFeed::Stats stats = feed->stats();
+		if (!frame.isValid())
+			return;
+		if (firstFrameAt < 0)
+			firstFrameAt = clock.elapsed();
+		if (outPath.isEmpty() || isLatency)
+			return;
+		if (!screenIsQuiet)
+			quiet.start();
+		if (isSnapshot ? (stats.frames < wantedFrames && !screenIsQuiet) : (inputDoneAt < 0 || clock.elapsed() < inputDoneAt + settle)) {
+			if (screenIsQuiet)
+				quiet.start(); // not yet time: look again
+			return;
+		}
+		pictureSaved = true;
+		const QImage image = frame.toImage();
+		if (image.isNull() || !image.save(outPath)) {
+			err << "Cannot write " << outPath << Qt::endl;
+			QCoreApplication::exit(1);
+			return;
+		}
+		const double seconds = (clock.elapsed() - firstFrameAt) / 1000.0;
+		out << outPath << ": " << frame.width() << "x" << frame.height()
+			<< (frame.layout() == VideoFrame::Layout::NV12 ? " NV12" : frame.layout() == VideoFrame::Layout::BGRX ? " BGRX" : " I420")
+			<< (frame.layout() == VideoFrame::Layout::BGRX ? "" : frame.fullRange() ? " full range" : " video range")
+			<< ", from " << feed->description() << ", first picture after " << firstFrameAt << " ms, "
+			<< stats.frames << " pictures"
+			<< (seconds > 0 ? QStringLiteral(" (%1 a second)").arg(stats.frames / seconds, 0, 'f', 1) : QString())
+			<< ", " << stats.dropped << " packets dropped, " << stats.errors << " errors" << Qt::endl;
+		QCoreApplication::exit(0);
+	};
+
+	QObject::connect(&quiet, &QTimer::timeout, &app, [&] { onFrame(true); });
 
 	const auto start = [&](const DeviceConfig &ready) {
 		device = DriverRegistry::instance().create(ready, &app);
@@ -247,42 +292,17 @@ int main(int argc, char *argv[])
 			if (state == Device::State::Connected && !isSnapshot && !isLatency)
 				sendInput();
 		});
-		QObject::connect(device, &Device::videoPacket, &decoder, &VideoDecoder::push, Qt::DirectConnection);
-		QObject::connect(device, &Device::videoReset, &decoder, &VideoDecoder::reset, Qt::DirectConnection);
+		feed = new VideoFeed(device, device);
+		QObject::connect(feed, &VideoFeed::frameReady, &app, [&] { onFrame(false); });
 		if (isLatency)
-			startLatencyTest(device, &decoder, qMax(1, parser.value(QStringLiteral("rounds")).toInt()));
+			startLatencyTest(device, feed, qMax(1, parser.value(QStringLiteral("rounds")).toInt()));
 		device->startVideo();
 		device->open();
 	};
 
-	QObject::connect(&decoder, &VideoDecoder::frameReady, &app, [&] {
-		const VideoFrame frame = decoder.latestFrame();
-		const VideoDecoder::Stats stats = decoder.stats();
-		if (firstFrameAt < 0)
-			firstFrameAt = clock.elapsed();
-		if (outPath.isEmpty() || isLatency)
-			return;
-		if (isSnapshot ? stats.frames < wantedFrames : (inputDoneAt < 0 || clock.elapsed() < inputDoneAt + settle))
-			return;
-		const QImage image = frame.toImage();
-		if (image.isNull() || !image.save(outPath)) {
-			err << "Cannot write " << outPath << Qt::endl;
-			QCoreApplication::exit(1);
-			return;
-		}
-		const double seconds = (clock.elapsed() - firstFrameAt) / 1000.0;
-		out << outPath << ": " << frame.width() << "x" << frame.height()
-			<< (frame.layout() == VideoFrame::Layout::NV12 ? " NV12" : " I420") << (frame.fullRange() ? " full range" : " video range")
-			<< ", decoder " << decoder.decoderName() << ", first picture after " << firstFrameAt << " ms, "
-			<< stats.frames << " pictures"
-			<< (seconds > 0 ? QStringLiteral(" (%1 a second)").arg(stats.frames / seconds, 0, 'f', 1) : QString())
-			<< ", " << stats.dropped << " packets dropped, " << stats.errors << " errors" << Qt::endl;
-		QCoreApplication::exit(0);
-	});
-
 	QTimer::singleShot(parser.value(QStringLiteral("timeout")).toInt() * 1000, &app, [&] {
-		const VideoDecoder::Stats stats = decoder.stats();
-		err << "Timed out: " << stats.packets << " packets, " << stats.frames << " pictures, " << stats.errors << " errors" << Qt::endl;
+		const VideoFeed::Stats stats = feed ? feed->stats() : VideoFeed::Stats();
+		err << "Timed out: " << stats.frames << " pictures, " << stats.errors << " errors" << Qt::endl;
 		QCoreApplication::exit(1);
 	});
 

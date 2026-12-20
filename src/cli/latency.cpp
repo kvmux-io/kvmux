@@ -1,7 +1,7 @@
 #include "latency.h"
 
 #include "core/device.h"
-#include "core/videodecoder.h"
+#include "core/videofeed.h"
 
 #include <QCoreApplication>
 #include <QElapsedTimer>
@@ -22,7 +22,7 @@ const int kGiveUp = 2000;     // ms without seeing the pointer
 
 struct Test {
 	Device *device = nullptr;
-	VideoDecoder *decoder = nullptr;
+	VideoFeed *decoder = nullptr;
 	int rounds = 0;
 	QPointF spots[2] = {{0.3, 0.45}, {0.7, 0.55}};
 	int target = 0;
@@ -106,23 +106,23 @@ struct Test {
 		out << Qt::endl;
 		if (!frameGaps.isEmpty())
 			out << "Time between pictures: median " << frameGaps.at(frameGaps.size() / 2) << " ms, longest " << frameGaps.last()
-				<< " ms. Decoder: " << decoder->decoderName() << Qt::endl;
+				<< " ms. Decoder: " << decoder->description() << Qt::endl;
 		QCoreApplication::exit(0);
 	}
 };
 
 } // namespace
 
-void startLatencyTest(Device *device, VideoDecoder *decoder, int rounds)
+void startLatencyTest(Device *device, VideoFeed *decoder, int rounds)
 {
 	auto test = std::make_shared<Test>();
 	test->device = device;
 	test->decoder = decoder;
 	test->rounds = rounds;
-	QObject::connect(decoder, &VideoDecoder::frameReady, device, [test] { test->onFrame(); });
+	QObject::connect(decoder, &VideoFeed::frameReady, device, [test] { test->onFrame(); });
 	// Start once pictures flow: park the pointer on the first spot, then go.
 	auto started = std::make_shared<bool>(false);
-	QObject::connect(decoder, &VideoDecoder::frameReady, device, [test, started] {
+	QObject::connect(decoder, &VideoFeed::frameReady, device, [test, started] {
 		if (*started || test->decoder->stats().frames < 30)
 			return;
 		*started = true;

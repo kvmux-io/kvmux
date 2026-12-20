@@ -1,6 +1,7 @@
 #include "core/driverregistry.h"
 
 #include "core/drivers/glkvm/glkvmdevice.h"
+#include "core/drivers/proxmox/proxmoxdevice.h"
 
 namespace kvmux {
 
@@ -13,6 +14,15 @@ DriverRegistry &DriverRegistry::instance()
 void DriverRegistry::add(Driver driver)
 {
 	m_drivers.append(std::move(driver));
+}
+
+const DriverRegistry::Driver *DriverRegistry::driver(const QString &name) const
+{
+	for (const Driver &driver : m_drivers) {
+		if (driver.name == name)
+			return &driver;
+	}
+	return nullptr;
 }
 
 Device *DriverRegistry::create(const DeviceConfig &config, QObject *parent) const
@@ -31,7 +41,14 @@ void registerBuiltinDrivers()
 		return;
 	done = true;
 	DriverRegistry::instance().add({QStringLiteral("glkvm"), QStringLiteral("GL.iNet Comet (GLKVM)"),
-		[](const DeviceConfig &config, QObject *parent) -> Device * { return new GlkvmDevice(config, parent); }});
+		[](const DeviceConfig &config, QObject *parent) -> Device * { return new GlkvmDevice(config, parent); },
+		QStringLiteral("https://192.168.1.50"), QStringLiteral("admin"), {}, {}});
+	DriverRegistry::instance().add({QStringLiteral("proxmox"), QStringLiteral("Proxmox VE console"),
+		[](const DeviceConfig &config, QObject *parent) -> Device * { return new ProxmoxDevice(config, parent); },
+		QStringLiteral("https://pve.example:8006"), QStringLiteral("root@pam"),
+		QStringLiteral("A login such as root@pam, or an API token: user@realm!token, with its secret as the password"),
+		{{QStringLiteral("vmid"), QStringLiteral("VM ID"), QStringLiteral("The guest's number, for example 100")},
+		 {QStringLiteral("node"), QStringLiteral("Node"), QStringLiteral("Found by itself when empty")}}});
 }
 
 } // namespace kvmux

@@ -9,7 +9,7 @@ class QCommandLineParser;
 namespace kvmux {
 
 // The options that name one device on a command line, shared by the CLI and the GUI:
-// --driver, --url, --user, --password-file, --insecure. The password comes from the file, or
+// --driver, --url, --user, --set, --password-file, --insecure. The password comes from the file, or
 // from the environment variable KVMUX_PASSWORD; never from an argument.
 void addDeviceOptions(QCommandLineParser &parser);
 

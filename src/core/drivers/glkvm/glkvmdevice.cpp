@@ -1,7 +1,5 @@
 #include "core/drivers/glkvm/glkvmdevice.h"
 
-#include "core/tlstrust.h"
-
 #include <QJsonDocument>
 #include <QLoggingCategory>
 #include <QNetworkAccessManager>
@@ -75,21 +73,6 @@ void GlkvmDevice::allowSelfSigned(QNetworkReply *reply)
 	});
 }
 
-// True when the errors are only about the certificate this device is trusted with. Otherwise
-// says so once, and the connection fails by itself.
-bool GlkvmDevice::acceptTlsErrors(const QList<QSslError> &errors)
-{
-	QByteArray presented;
-	QString details;
-	if (tlsErrorsAcceptable(config(), errors, &presented, &details))
-		return true;
-	if (!m_certificateRejected) {
-		m_certificateRejected = true;
-		emit certificateRejected(presented, details);
-	}
-	return false;
-}
-
 void GlkvmDevice::fail(const QString &message)
 {
 	qCWarning(lcGlkvm).noquote() << config().name << message;
@@ -109,7 +92,7 @@ void GlkvmDevice::open()
 {
 	if (state() == State::Connecting || state() == State::Connected)
 		return;
-	m_certificateRejected = false;
+	clearCertificateRejection();
 	setState(State::Connecting, tr("Logging in"));
 
 	QNetworkRequest request(apiUrl(QStringLiteral("/api/auth/login")));
@@ -136,7 +119,7 @@ void GlkvmDevice::onLoginFinished(QNetworkReply *reply)
 	if (reply->error() != QNetworkReply::NoError) {
 		// On macOS "unreachable" for a device that is up means the person has not allowed kvmux
 		// on the local network (System Settings > Privacy & Security > Local Network).
-		QString message = m_certificateRejected ? tr("The device's certificate is not trusted") : tr("Login failed: %1").arg(reply->errorString());
+		QString message = certificateWasRejected() ? tr("The device's certificate is not trusted") : tr("Login failed: %1").arg(reply->errorString());
 #ifdef Q_OS_MACOS
 		if (reply->error() == QNetworkReply::HostNotFoundError || reply->error() == QNetworkReply::UnknownNetworkError
 			|| reply->error() == QNetworkReply::ConnectionRefusedError)

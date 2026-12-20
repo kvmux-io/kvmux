@@ -3,11 +3,15 @@
 #include "core/types.h"
 
 #include <QDialog>
+#include <QHash>
 
 class QComboBox;
+class QFormLayout;
+class QLabel;
 class QLineEdit;
 
-// Adds or edits one saved device.
+// Adds or edits one saved device. The fields follow the chosen type: each driver names the
+// settings of its own (DriverRegistry::Field).
 class DeviceDialog : public QDialog {
 	Q_OBJECT
 public:
@@ -21,10 +25,16 @@ public:
 	void accept() override;
 
 private:
+	void driverChanged();
+
 	kvmux::DeviceConfig m_config;
+	QFormLayout *m_form = nullptr;
 	QLineEdit *m_name = nullptr;
 	QComboBox *m_driver = nullptr;
 	QLineEdit *m_url = nullptr;
 	QLineEdit *m_user = nullptr;
+	QLabel *m_userHint = nullptr;
 	QLineEdit *m_password = nullptr;
+	QHash<QString, QLineEdit *> m_fields; // the driver's own settings, by key
+	QString m_defaultUser;                // of the type chosen before, to tell an untouched field
 };

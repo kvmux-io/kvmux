@@ -1,9 +1,12 @@
 #pragma once
 
 #include "core/types.h"
+#include "core/videoframe.h"
 
 #include <QList>
 #include <QObject>
+
+class QSslError;
 
 namespace kvmux {
 
@@ -33,7 +36,9 @@ public:
 	virtual void open() = 0;
 	virtual void close() = 0;
 
-	// Video: packets arrive in videoPacket() between startVideo() and stopVideo().
+	// Video, between startVideo() and stopVideo(). A device delivers it in one of two ways:
+	// compressed, in videoPacket(), for a decoder (a KVM's H.264 stream); or as finished pictures,
+	// in videoFrame() (a VNC framebuffer). VideoFeed takes either and gives pictures.
 	virtual void startVideo();
 	virtual void stopVideo();
 
@@ -55,6 +60,7 @@ public:
 signals:
 	void stateChanged(kvmux::Device::State state, const QString &message);
 	void videoPacket(const kvmux::VideoPacket &packet);
+	void videoFrame(const kvmux::VideoFrame &frame);
 	void videoReset(); // the stream starts anew (a new resolution, a new source)
 	void portsChanged();
 	// The device showed a certificate that does not verify and is not the trusted one. The
@@ -64,10 +70,18 @@ signals:
 protected:
 	void setState(State state, const QString &message = {});
 
+	// For a driver's sslErrors handlers. True: the errors are only about the certificate this
+	// device is trusted with, so ignore them. False: the connection must fail; the first time
+	// since clearCertificateRejection(), certificateRejected() is sent.
+	bool acceptTlsErrors(const QList<QSslError> &errors);
+	bool certificateWasRejected() const { return m_certificateRejected; }
+	void clearCertificateRejection() { m_certificateRejected = false; } // at the start of open()
+
 private:
 	DeviceConfig m_config;
 	State m_state = State::Disconnected;
 	QString m_stateMessage;
+	bool m_certificateRejected = false;
 };
 
 } // namespace kvmux

@@ -2,17 +2,22 @@
 
 A native desktop viewer and controller for IP KVMs, built to take new device types easily.
 
-Status: early. It logs in to a GL.iNet Comet (GLKVM firmware), decodes its H.264 stream on the
-GPU, shows it in a window, and sends keyboard, mouse and pasted text. Devices are saved in a
-list, and several can be open at once. Actions (HTTP calls, scripts) and the MCP server are
-still to come.
+Status: early. It shows a device's screen in a window and sends keyboard, mouse and pasted text.
+Devices are saved in a list, and several can be open at once. Actions (HTTP calls, scripts) and
+the MCP server are still to come.
+
+| Device type | Driver | Notes |
+|---|---|---|
+| GL.iNet Comet (GLKVM firmware) | `glkvm` | H.264, decoded on the GPU |
+| Proxmox VE guest console | `proxmox` | The console of one VM or container (VNC through the Proxmox API). Log in with a user such as `root@pam`, or with an API token: `user@realm!token` as the user and the token's secret as the password. Pasted text is typed with a US keyboard layout. |
 
 ## Layout
 
 | Folder | What it is |
 |---|---|
 | `src/core` | The headless core: the `Device` interface, the driver registry, the video decoder. |
-| `src/core/drivers` | One folder per driver. `glkvm` is GL.iNet's Comet family. |
+| `src/core/drivers` | One folder per driver: `glkvm`, `proxmox`. |
+| `src/core/rfb` | The RFB (VNC) protocol, without a transport, for drivers that carry it. |
 | `src/cli` | `kvmux-cli`: the core without windows. `snapshot` saves one picture. |
 | `src/app` | `kvmux`: the GUI. |
 
@@ -77,10 +82,23 @@ kvmux-cli latency --device desk
 `tap` and `paste`. Both programs also take `--url` with `--password-file` for a device that is
 not saved; `--insecure` then accepts any certificate.
 
+`--driver` picks the device type (`glkvm` when left out), and `--set key=value` gives a setting
+that only that type has:
+
+```
+kvmux-cli add --name build-vm --driver proxmox --url https://pve.example:8006 \
+    --user root@pam --set vmid=100 --password-file password.txt
+```
+
 ## Adding a driver
 
 Implement `kvmux::Device` (`src/core/device.h`) in a new folder under `src/core/drivers`, and
-register it in `registerBuiltinDrivers()` (`src/core/driverregistry.cpp`).
+register it in `registerBuiltinDrivers()` (`src/core/driverregistry.cpp`). The registration also
+names the driver's own settings (`fields`), which the device dialog shows and `--set` fills.
+
+A driver delivers its video in one of two ways: compressed packets (`videoPacket`), which the
+core decodes, or finished pictures (`videoFrame`). `kvmux::VideoFeed` gives a front end the
+newest picture either way.
 
 ## Licence rule
 

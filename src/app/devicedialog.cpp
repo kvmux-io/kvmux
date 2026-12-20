@@ -5,6 +5,7 @@
 #include <QComboBox>
 #include <QDialogButtonBox>
 #include <QFormLayout>
+#include <QLabel>
 #include <QLineEdit>
 #include <QMessageBox>
 
@@ -15,36 +16,80 @@ DeviceDialog::DeviceDialog(const DeviceConfig &config, QWidget *parent) : QDialo
 	const bool isNew = config.id.isEmpty();
 	setWindowTitle(isNew ? tr("Add Device") : tr("Edit Device"));
 
-	auto *form = new QFormLayout(this);
+	m_form = new QFormLayout(this);
 	m_name = new QLineEdit(config.name, this);
+	m_name->setObjectName(QStringLiteral("deviceName"));
 	m_name->setPlaceholderText(tr("Shown in the list; the address when left empty"));
-	form->addRow(tr("Name"), m_name);
+	m_form->addRow(tr("Name"), m_name);
 
 	m_driver = new QComboBox(this);
+	m_driver->setObjectName(QStringLiteral("deviceType"));
 	for (const DriverRegistry::Driver &driver : DriverRegistry::instance().drivers())
 		m_driver->addItem(driver.title, driver.name);
 	if (const int index = m_driver->findData(config.driver); index >= 0)
 		m_driver->setCurrentIndex(index);
-	form->addRow(tr("Type"), m_driver);
+	m_form->addRow(tr("Type"), m_driver);
 
 	m_url = new QLineEdit(config.url.toString(), this);
-	m_url->setPlaceholderText(QStringLiteral("https://192.168.1.50"));
+	m_url->setObjectName(QStringLiteral("deviceAddress"));
 	m_url->setMinimumWidth(320);
-	form->addRow(tr("Address"), m_url);
+	m_form->addRow(tr("Address"), m_url);
 
-	m_user = new QLineEdit(isNew ? QStringLiteral("admin") : config.user, this);
-	form->addRow(tr("User"), m_user);
+	m_user = new QLineEdit(config.user, this);
+	m_user->setObjectName(QStringLiteral("deviceUser"));
+	m_form->addRow(tr("User"), m_user);
+	m_userHint = new QLabel(this);
+	m_userHint->setWordWrap(true);
+	m_userHint->setEnabled(false); // the quiet colour of a note
+	m_form->addRow(QString(), m_userHint);
 
 	m_password = new QLineEdit(this);
+	m_password->setObjectName(QStringLiteral("devicePassword"));
 	m_password->setEchoMode(QLineEdit::Password);
 	if (!isNew)
 		m_password->setPlaceholderText(tr("Unchanged"));
-	form->addRow(tr("Password"), m_password);
+	m_form->addRow(tr("Password"), m_password);
 
 	auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, this);
 	connect(buttons, &QDialogButtonBox::accepted, this, &DeviceDialog::accept);
 	connect(buttons, &QDialogButtonBox::rejected, this, &DeviceDialog::reject);
-	form->addRow(buttons);
+	m_form->addRow(buttons);
+
+	connect(m_driver, &QComboBox::currentIndexChanged, this, &DeviceDialog::driverChanged);
+	driverChanged();
+}
+
+// Fits the dialog to the chosen type: its example address, its usual user, and a row for each
+// setting of its own, between the password and the buttons.
+void DeviceDialog::driverChanged()
+{
+	const DriverRegistry::Driver *driver = DriverRegistry::instance().driver(m_driver->currentData().toString());
+	if (!driver)
+		return;
+	m_url->setPlaceholderText(driver->addressHint);
+	// The usual user of the type, unless the person typed another.
+	if (m_user->text().isEmpty() || m_user->text() == m_defaultUser)
+		m_user->setText(driver->defaultUser);
+	m_defaultUser = driver->defaultUser;
+	m_userHint->setText(driver->userHint);
+	m_form->setRowVisible(m_userHint, !driver->userHint.isEmpty());
+
+	// What was typed survives a change of type and back.
+	QHash<QString, QString> typed;
+	for (auto field = m_fields.cbegin(); field != m_fields.cend(); ++field) {
+		typed.insert(field.key(), field.value()->text());
+		m_form->removeRow(field.value());
+	}
+	m_fields.clear();
+	int row = m_form->rowCount() - 1; // before the buttons
+	for (const DriverRegistry::Field &field : driver->fields) {
+		auto *edit = new QLineEdit(typed.value(field.key, m_config.extra.value(field.key).toString()), this);
+		edit->setObjectName(QStringLiteral("deviceSetting_") + field.key);
+		edit->setPlaceholderText(field.hint);
+		m_form->insertRow(row++, field.label, edit);
+		m_fields.insert(field.key, edit);
+	}
+	adjustSize();
 }
 
 void DeviceDialog::accept()
@@ -55,7 +100,7 @@ void DeviceDialog::accept()
 		address.prepend(QStringLiteral("https://"));
 	const QUrl url(address);
 	if (!url.isValid() || url.host().isEmpty()) {
-		QMessageBox::warning(this, windowTitle(), tr("Enter the device's address, for example https://192.168.1.50."));
+		QMessageBox::warning(this, windowTitle(), tr("Enter the device's address, for example %1.").arg(m_url->placeholderText()));
 		m_url->setFocus();
 		return;
 	}
@@ -65,6 +110,11 @@ void DeviceDialog::accept()
 	m_config.name = m_name->text().trimmed().isEmpty() ? url.host() : m_name->text().trimmed();
 	m_config.driver = m_driver->currentData().toString();
 	m_config.user = m_user->text().trimmed();
+	m_config.extra.clear();
+	for (auto field = m_fields.cbegin(); field != m_fields.cend(); ++field) {
+		if (!field.value()->text().trimmed().isEmpty())
+			m_config.extra.insert(field.key(), field.value()->text().trimmed());
+	}
 	QDialog::accept();
 }
 

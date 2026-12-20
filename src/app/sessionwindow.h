@@ -1,7 +1,7 @@
 #pragma once
 
 #include "core/device.h"
-#include "core/videodecoder.h"
+#include "core/videofeed.h"
 
 #include <QElapsedTimer>
 #include <QMainWindow>
@@ -35,7 +35,7 @@ private:
 	void reconnect();
 
 	kvmux::Device *m_device = nullptr;
-	kvmux::VideoDecoder m_decoder;
+	kvmux::VideoFeed m_feed;
 	VideoView *m_view = nullptr;
 	QLabel *m_status = nullptr;
 	QMenu *m_keysMenu = nullptr;

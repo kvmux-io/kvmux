@@ -112,10 +112,16 @@ void VideoView::showFrame(const VideoFrame &frame)
 		return;
 	m_pictureSize = QSize(frame.width(), frame.height());
 
-	QVideoFrameFormat format(m_pictureSize, frame.layout() == VideoFrame::Layout::NV12 ? QVideoFrameFormat::Format_NV12
-																						: QVideoFrameFormat::Format_YUV420P);
-	format.setColorSpace(QVideoFrameFormat::ColorSpace_BT709);
-	format.setColorRange(frame.fullRange() ? QVideoFrameFormat::ColorRange_Full : QVideoFrameFormat::ColorRange_Video);
+	QVideoFrameFormat::PixelFormat pixels = QVideoFrameFormat::Format_YUV420P;
+	if (frame.layout() == VideoFrame::Layout::NV12)
+		pixels = QVideoFrameFormat::Format_NV12;
+	else if (frame.layout() == VideoFrame::Layout::BGRX)
+		pixels = QVideoFrameFormat::Format_BGRX8888;
+	QVideoFrameFormat format(m_pictureSize, pixels);
+	if (frame.layout() != VideoFrame::Layout::BGRX) {
+		format.setColorSpace(QVideoFrameFormat::ColorSpace_BT709);
+		format.setColorRange(frame.fullRange() ? QVideoFrameFormat::ColorRange_Full : QVideoFrameFormat::ColorRange_Video);
+	}
 	QVideoFrame target(format);
 	if (!target.map(QVideoFrame::WriteOnly))
 		return;

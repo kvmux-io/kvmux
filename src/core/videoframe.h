@@ -9,20 +9,25 @@ struct AVFrame;
 
 namespace kvmux {
 
-// One decoded picture in system memory, shared and immutable. Always 8-bit 4:2:0, in one of two
-// layouts, so a front end handles two cases and needs no FFmpeg headers.
+// One picture in system memory, shared and immutable. Either 8-bit 4:2:0 from the decoder, in
+// one of two layouts, or 32-bit BGRX from a device that delivers finished pictures (a VNC
+// framebuffer). A front end handles these three cases and needs no FFmpeg headers.
 class VideoFrame {
 public:
 	enum class Layout {
 		Invalid,
 		I420, // three planes: Y, U, V
 		NV12, // two planes: Y, interleaved UV
+		BGRX, // one plane, four bytes a pixel: blue, green, red, unused (QImage::Format_RGB32)
 	};
 
 	VideoFrame() = default;
 	explicit VideoFrame(std::shared_ptr<AVFrame> frame);
+	// A picture a driver made itself. The image is shared, not copied: Format_RGB32, or it is
+	// converted to that.
+	explicit VideoFrame(const QImage &image);
 
-	bool isValid() const { return m_frame != nullptr; }
+	bool isValid() const { return m_frame != nullptr || !m_image.isNull(); }
 	int width() const;
 	int height() const;
 	Layout layout() const;
@@ -37,6 +42,7 @@ public:
 
 private:
 	std::shared_ptr<AVFrame> m_frame;
+	QImage m_image;
 };
 
 } // namespace kvmux

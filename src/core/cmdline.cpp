@@ -1,5 +1,7 @@
 #include "core/cmdline.h"
 
+#include "core/driverregistry.h"
+
 #include <QCommandLineParser>
 #include <QFile>
 
@@ -10,7 +12,8 @@ void addDeviceOptions(QCommandLineParser &parser)
 	parser.addOptions({
 		{QStringLiteral("driver"), QStringLiteral("Driver name (default: glkvm)."), QStringLiteral("name"), QStringLiteral("glkvm")},
 		{QStringLiteral("url"), QStringLiteral("Address of the device, for example https://kvm.example."), QStringLiteral("url")},
-		{QStringLiteral("user"), QStringLiteral("User name (default: admin)."), QStringLiteral("name"), QStringLiteral("admin")},
+		{QStringLiteral("user"), QStringLiteral("User name (default: the driver's usual one)."), QStringLiteral("name")},
+		{QStringLiteral("set"), QStringLiteral("A setting of the driver, for example vmid=100. Can be given more than once."), QStringLiteral("key=value")},
 		{QStringLiteral("password-file"), QStringLiteral("File whose first line is the password. Without it: $KVMUX_PASSWORD."), QStringLiteral("path")},
 		{QStringLiteral("insecure"), QStringLiteral("Accept any TLS certificate (self-signed devices).")},
 	});
@@ -31,7 +34,21 @@ std::optional<DeviceConfig> deviceFromOptions(const QCommandLineParser &parser, 
 	}
 	config.id = config.url.host();
 	config.name = config.url.host();
-	config.user = parser.value(QStringLiteral("user"));
+	registerBuiltinDrivers();
+	const DriverRegistry::Driver *driver = DriverRegistry::instance().driver(config.driver);
+	if (!driver) {
+		*error = QStringLiteral("No driver named %1").arg(config.driver);
+		return std::nullopt;
+	}
+	config.user = parser.isSet(QStringLiteral("user")) ? parser.value(QStringLiteral("user")) : driver->defaultUser;
+	for (const QString &setting : parser.values(QStringLiteral("set"))) {
+		const qsizetype equals = setting.indexOf(QLatin1Char('='));
+		if (equals <= 0) {
+			*error = QStringLiteral("--set wants key=value, not %1").arg(setting);
+			return std::nullopt;
+		}
+		config.extra.insert(setting.left(equals), setting.mid(equals + 1));
+	}
 	config.verifyTls = !parser.isSet(QStringLiteral("insecure"));
 
 	const QString passwordFile = parser.value(QStringLiteral("password-file"));

@@ -10,13 +10,18 @@ namespace kvmux {
 
 VideoFrame::VideoFrame(std::shared_ptr<AVFrame> frame) : m_frame(std::move(frame)) {}
 
-int VideoFrame::width() const { return m_frame ? m_frame->width : 0; }
-int VideoFrame::height() const { return m_frame ? m_frame->height : 0; }
+VideoFrame::VideoFrame(const QImage &image)
+	: m_image(image.format() == QImage::Format_RGB32 ? image : image.convertToFormat(QImage::Format_RGB32))
+{
+}
+
+int VideoFrame::width() const { return m_frame ? m_frame->width : m_image.width(); }
+int VideoFrame::height() const { return m_frame ? m_frame->height : m_image.height(); }
 
 VideoFrame::Layout VideoFrame::layout() const
 {
 	if (!m_frame)
-		return Layout::Invalid;
+		return m_image.isNull() ? Layout::Invalid : Layout::BGRX;
 	switch (m_frame->format) {
 	case AV_PIX_FMT_YUV420P:
 	case AV_PIX_FMT_YUVJ420P:
@@ -33,25 +38,30 @@ int VideoFrame::planeCount() const
 	switch (layout()) {
 	case Layout::I420: return 3;
 	case Layout::NV12: return 2;
+	case Layout::BGRX: return 1;
 	default: return 0;
 	}
 }
 
 const uchar *VideoFrame::plane(int index) const
 {
-	return index >= 0 && index < planeCount() ? m_frame->data[index] : nullptr;
+	if (index < 0 || index >= planeCount())
+		return nullptr;
+	return m_frame ? m_frame->data[index] : m_image.constBits();
 }
 
 int VideoFrame::stride(int index) const
 {
-	return index >= 0 && index < planeCount() ? m_frame->linesize[index] : 0;
+	if (index < 0 || index >= planeCount())
+		return 0;
+	return m_frame ? m_frame->linesize[index] : int(m_image.bytesPerLine());
 }
 
 int VideoFrame::planeHeight(int index) const
 {
 	if (index < 0 || index >= planeCount())
 		return 0;
-	return index == 0 ? m_frame->height : (m_frame->height + 1) / 2;
+	return index == 0 ? height() : (height() + 1) / 2;
 }
 
 bool VideoFrame::fullRange() const
@@ -63,6 +73,8 @@ QImage VideoFrame::toImage() const
 {
 	if (layout() == Layout::Invalid)
 		return {};
+	if (!m_frame)
+		return m_image;
 	const int w = m_frame->width, h = m_frame->height;
 	// The J format is the same memory layout; the range goes in through the colourspace details.
 	const AVPixelFormat source = m_frame->format == AV_PIX_FMT_YUVJ420P ? AV_PIX_FMT_YUV420P

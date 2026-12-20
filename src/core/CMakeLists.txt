@@ -6,12 +6,15 @@ qt_add_library(kvmux_core STATIC
 	driverregistry.h driverregistry.cpp
 	videoframe.h videoframe.cpp
 	videodecoder.h videodecoder.cpp
+	videofeed.h videofeed.cpp
 	cmdline.h cmdline.cpp
 	keymap.h keymap.cpp
 	devicestore.h devicestore.cpp
 	secretstore.h secretstore.cpp
 	tlstrust.h tlstrust.cpp
+	rfb/rfbclient.h rfb/rfbclient.cpp
 	drivers/glkvm/glkvmdevice.h drivers/glkvm/glkvmdevice.cpp
+	drivers/proxmox/proxmoxdevice.h drivers/proxmox/proxmoxdevice.cpp
 )
 target_include_directories(kvmux_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/..)
 target_link_libraries(kvmux_core
