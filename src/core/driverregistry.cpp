@@ -2,6 +2,7 @@
 
 #include "core/drivers/glkvm/glkvmdevice.h"
 #include "core/drivers/proxmox/proxmoxdevice.h"
+#include "core/drivers/vnc/vncdevice.h"
 #ifdef KVMUX_HAVE_RDP
 #include "core/drivers/rdp/rdpdevice.h"
 #endif
@@ -54,6 +55,10 @@ void registerBuiltinDrivers()
 		QStringLiteral("A login such as root@pam, or an API token: user@realm!token, with its secret as the password"),
 		{{QStringLiteral("vmid"), QStringLiteral("VM ID"), QStringLiteral("The guest's number, for example 100")},
 		 {QStringLiteral("node"), QStringLiteral("Node"), QStringLiteral("Found by itself when empty")}}});
+	DriverRegistry::instance().add({QStringLiteral("vnc"), QStringLiteral("VNC server"),
+		[](const DeviceConfig &config, QObject *parent) -> Device * { return new VncDevice(config, parent); },
+		QStringLiteral("vnc://pc.example:5900"), QString(),
+		QStringLiteral("Not needed for a VNC password alone"), {}});
 #ifdef KVMUX_HAVE_RDP
 	DriverRegistry::instance().add({QStringLiteral("rdp"), QStringLiteral("Windows Remote Desktop (RDP)"),
 		[](const DeviceConfig &config, QObject *parent) -> Device * { return new RdpDevice(config, parent); },

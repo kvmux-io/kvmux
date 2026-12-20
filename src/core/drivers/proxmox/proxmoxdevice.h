@@ -3,8 +3,6 @@
 #include "core/device.h"
 #include "core/rfb/rfbclient.h"
 
-#include <QQueue>
-#include <QTimer>
 
 class QNetworkAccessManager;
 class QNetworkReply;
@@ -60,7 +58,6 @@ private:
 	void openConsole(int port, const QString &ticket);
 	void dropSocket(bool abort);
 	void fail(const QString &message);
-	void typeNext();
 
 	QNetworkAccessManager *m_network = nullptr;
 	QWebSocket *m_socket = nullptr;
@@ -68,13 +65,6 @@ private:
 	bool m_videoWanted = false;
 	QByteArray m_authCookie, m_csrfToken; // a login; empty with a token
 	QString m_node, m_kind;               // kind: "qemu" or "lxc"
-
-	struct KeyStep {
-		quint16 usage;
-		bool down;
-	};
-	QQueue<KeyStep> m_typing;
-	QTimer m_typeTimer;
 };
 
 } // namespace kvmux

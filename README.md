@@ -10,6 +10,7 @@ the built-in MCP server. Actions (HTTP calls, scripts) are still to come.
 |---|---|---|
 | GL.iNet Comet (GLKVM firmware) | `glkvm` | H.264 or H.265, whichever the device is set to. The setting `video` (`h264` or `h265`) changes the device to that, for all its users. |
 | Proxmox VE guest console | `proxmox` | The console of one VM or container (VNC through the Proxmox API). Log in with a user such as `root@pam`, or with an API token: `user@realm!token` as the user and the token's secret as the password. Pasted text is typed with a US keyboard layout. |
+| VNC server | `vnc` | Any VNC server over TCP: `vnc://host`, port 5900 unless given. Log in with the VNC password, or with none. Pasted text goes as characters, whatever the server's keyboard layout. The connection is not encrypted. |
 | Windows Remote Desktop (RDP) | `rdp` | A Windows machine's own remote desktop: a login session, not the machine's screen, so nothing before Windows runs. One monitor; the settings `width` and `height` give its size (1920 x 1080 when left out). Log in with a Windows user; `DOMAIN\user` for a domain account. The mouse pointer is not part of the picture: the window shows it as its own pointer, and pictures taken by the CLI or an agent have none. In builds with FreeRDP only (see Build). |
 
 ## Layout
@@ -18,7 +19,7 @@ the built-in MCP server. Actions (HTTP calls, scripts) are still to come.
 |---|---|
 | `src/core` | The headless core: the `Device` interface, the driver registry, the video decoder, sessions. |
 | `src/core/mcp` | The MCP server: the tools, and the HTTP transport. |
-| `src/core/drivers` | One folder per driver: `glkvm`, `proxmox`, `rdp`. |
+| `src/core/drivers` | One folder per driver: `glkvm`, `proxmox`, `vnc`, `rdp`. |
 | `src/core/rfb` | The RFB (VNC) protocol, without a transport, for drivers that carry it. |
 | `src/cli` | `kvmux-cli`: the core without windows. `snapshot` saves one picture. |
 | `src/app` | `kvmux`: the GUI. |

@@ -19,6 +19,7 @@ enum : qint32 {
 	EncodingRaw = 0,
 	EncodingCopyRect = 1,
 	EncodingHextile = 5,
+	EncodingCursor = -239,
 	EncodingDesktopSize = -223,
 	EncodingLastRect = -224,
 	EncodingQemuExtendedKey = -258,
@@ -69,7 +70,12 @@ QByteArray answerChallenge(const uchar *challenge, const QString &password)
 
 } // namespace
 
-RfbClient::RfbClient(QObject *parent) : QObject(parent) {}
+RfbClient::RfbClient(QObject *parent) : QObject(parent)
+{
+	// A machine's keyboard takes only so many keys at once: typed text goes out at a steady pace.
+	m_typeTimer.setInterval(8);
+	connect(&m_typeTimer, &QTimer::timeout, this, &RfbClient::typeNext);
+}
 
 void RfbClient::start(const QString &password)
 {
@@ -82,6 +88,7 @@ void RfbClient::start(const QString &password)
 	m_fullUpdateNext = false;
 	m_buttons = 0;
 	m_shiftsDown = 0;
+	stopTyping();
 	m_state = State::Version;
 }
 
@@ -103,6 +110,7 @@ void RfbClient::fail(const QString &message)
 	if (m_state == State::Failed)
 		return;
 	m_state = State::Failed;
+	stopTyping();
 	m_buffer.clear();
 	m_position = 0;
 	emit failed(message);
@@ -249,7 +257,7 @@ bool RfbClient::step()
 		write(format);
 
 		const qint32 encodings[] = {EncodingHextile, EncodingCopyRect, EncodingRaw, EncodingDesktopSize,
-									EncodingLastRect, EncodingQemuExtendedKey};
+									EncodingLastRect, EncodingCursor, EncodingQemuExtendedKey};
 		QByteArray set;
 		set.append(char(2)).append(char(0));
 		put16(set, quint16(std::size(encodings)));
@@ -342,6 +350,20 @@ bool RfbClient::step()
 			m_rectsLeft = 1;
 			rectDone();
 			return true;
+		case EncodingCursor: // x and y are the hot spot
+			if (m_w > 1024 || m_h > 1024) {
+				fail(tr("The server sent a broken pointer shape"));
+				return false;
+			}
+			if (m_w == 0 || m_h == 0) {
+				QImage none(1, 1, QImage::Format_ARGB32);
+				none.fill(Qt::transparent);
+				emit cursor(none, QPoint());
+				rectDone();
+				return true;
+			}
+			m_state = State::RectData;
+			return true;
 		case EncodingRaw:
 		case EncodingCopyRect:
 		case EncodingHextile:
@@ -369,6 +391,24 @@ bool RfbClient::step()
 
 bool RfbClient::readRect()
 {
+	if (m_encoding == EncodingCursor) {
+		// The pixels, then one bit a pixel that says where the shape is, rows padded to bytes.
+		const qsizetype pixels = qsizetype(m_w) * m_h * 4, maskRow = (m_w + 7) / 8;
+		if (available() < pixels + maskRow * m_h)
+			return false;
+		QImage shape(m_w, m_h, QImage::Format_ARGB32);
+		for (int row = 0; row < m_h; ++row) {
+			quint32 *line = reinterpret_cast<quint32 *>(shape.scanLine(row));
+			memcpy(line, at(qsizetype(row) * m_w * 4), size_t(m_w) * 4);
+			const uchar *mask = at(pixels + row * maskRow);
+			for (int x = 0; x < m_w; ++x)
+				line[x] = (mask[x / 8] & (0x80 >> (x % 8))) ? (line[x] | 0xff000000u) : 0u;
+		}
+		m_position += pixels + maskRow * m_h;
+		emit cursor(shape, QPoint(m_x, m_y));
+		rectDone();
+		return true;
+	}
 	if (m_encoding == EncodingRaw) {
 		const qsizetype rowBytes = qsizetype(m_w) * 4;
 		if (available() < rowBytes)
@@ -532,12 +572,73 @@ void RfbClient::sendKey(quint16 hidUsage, bool down)
 		write(message);
 		return;
 	}
-	if (!keysym)
-		return;
+	if (keysym)
+		sendKeysym(keysym, down);
+}
+
+void RfbClient::sendKeysym(quint32 keysym, bool down)
+{
 	QByteArray message;
 	message.append(char(4)).append(char(down ? 1 : 0)).append(2, '\0');
 	put32(message, keysym);
 	write(message);
+}
+
+void RfbClient::typeText(const QString &text)
+{
+	if (!isReady())
+		return;
+	for (const uint character : text.toUcs4()) {
+		if (m_scancodes) {
+			quint16 usage = 0;
+			bool shift = false;
+			if (character > 126 || !hidUsageForAscii(char(character), &usage, &shift))
+				continue;
+			if (shift)
+				m_typing.enqueue({Hid::LeftShift, 0, true});
+			m_typing.enqueue({usage, 0, true});
+			m_typing.enqueue({usage, 0, false});
+			if (shift)
+				m_typing.enqueue({Hid::LeftShift, 0, false});
+			continue;
+		}
+		// Keysyms: Latin-1 as it is, the rest of Unicode above 0x01000000; Enter and Tab have
+		// their own.
+		quint32 keysym = 0;
+		if (character == '\n')
+			keysym = 0xff0d;
+		else if (character == '\t')
+			keysym = 0xff09;
+		else if (character >= 0x20 && character <= 0xff && character != 0x7f)
+			keysym = character;
+		else if (character > 0xff)
+			keysym = 0x01000000u | character;
+		if (!keysym)
+			continue;
+		m_typing.enqueue({0, keysym, true});
+		m_typing.enqueue({0, keysym, false});
+	}
+	if (!m_typing.isEmpty() && !m_typeTimer.isActive())
+		m_typeTimer.start();
+}
+
+void RfbClient::stopTyping()
+{
+	m_typeTimer.stop();
+	m_typing.clear();
+}
+
+void RfbClient::typeNext()
+{
+	if (m_typing.isEmpty() || !isReady()) {
+		stopTyping();
+		return;
+	}
+	const KeyStep step = m_typing.dequeue();
+	if (step.usage)
+		sendKey(step.usage, step.down);
+	else
+		sendKeysym(step.keysym, step.down);
 }
 
 void RfbClient::sendPointer()

@@ -19,6 +19,7 @@ qt_add_library(kvmux_core STATIC
 	rfb/rfbclient.h rfb/rfbclient.cpp
 	drivers/glkvm/glkvmdevice.h drivers/glkvm/glkvmdevice.cpp
 	drivers/proxmox/proxmoxdevice.h drivers/proxmox/proxmoxdevice.cpp
+	drivers/vnc/vncdevice.h drivers/vnc/vncdevice.cpp
 )
 if(WIN32)
 	target_sources(kvmux_core PRIVATE gpu/d3d11share.h gpu/d3d11share.cpp)

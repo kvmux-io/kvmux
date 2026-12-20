@@ -5,6 +5,9 @@
 #include <QByteArray>
 #include <QImage>
 #include <QObject>
+#include <QPoint>
+#include <QQueue>
+#include <QTimer>
 
 namespace kvmux {
 
@@ -13,7 +16,8 @@ namespace kvmux {
 // serves VNC over a WebSocket (a Proxmox console) and over plain TCP.
 //
 // Protocol versions 3.3 to 3.8, no security or VNC authentication, the encodings Raw, CopyRect
-// and Hextile, and a framebuffer that changes its size. With a QEMU server, keys go as scancodes
+// and Hextile, a framebuffer that changes its size, and the pointer's shape apart from the
+// picture. With a QEMU server, keys go as scancodes
 // (its "extended key event"), so the machine's own keyboard layout applies; with others, as the
 // keysyms of a US keyboard.
 class RfbClient : public QObject {
@@ -32,12 +36,21 @@ public:
 	void sendPointerMove(double x, double y); // 0..1 of the picture
 	void sendPointerButton(MouseButton button, bool down);
 	void sendWheel(int dx, int dy); // notches; positive dy: away from the person
+	// Types text, a key at a time at a steady pace. A QEMU server gets the keys of a US keyboard,
+	// so the machine must use that layout and gets ASCII only; others get each character's
+	// keysym, which the server turns into whatever keys its layout needs.
+	void typeText(const QString &text);
+	void stopTyping();
+	bool takesScancodes() const { return m_scancodes; }
 
 signals:
 	void sendBytes(const QByteArray &bytes);
 	void ready(const QSize &size, const QString &name);
 	// The picture after an update. Shared with the client's own copy until the next update.
 	void frame(const QImage &image);
+	// The pointer's shape on the server, which is then not in the picture. A fully transparent
+	// image: no pointer.
+	void cursor(const QImage &shape, const QPoint &hotSpot);
 	void failed(const QString &message);
 
 private:
@@ -56,6 +69,8 @@ private:
 	void fail(const QString &message);
 	void write(const QByteArray &bytes) { emit sendBytes(bytes); }
 	void sendPointer();
+	void sendKeysym(quint32 keysym, bool down);
+	void typeNext();
 	qsizetype available() const { return m_buffer.size() - m_position; }
 	const uchar *at(qsizetype offset = 0) const { return reinterpret_cast<const uchar *>(m_buffer.constData()) + m_position + offset; }
 
@@ -80,6 +95,14 @@ private:
 	int m_pointerX = 0, m_pointerY = 0;
 	quint8 m_buttons = 0;
 	int m_shiftsDown = 0;
+
+	struct KeyStep {
+		quint16 usage;  // a key, or 0:
+		quint32 keysym; // a character
+		bool down;
+	};
+	QQueue<KeyStep> m_typing;
+	QTimer m_typeTimer;
 };
 
 } // namespace kvmux

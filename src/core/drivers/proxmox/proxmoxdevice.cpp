@@ -29,10 +29,7 @@ ProxmoxDevice::ProxmoxDevice(const DeviceConfig &config, QObject *parent)
 			emit videoFrame(VideoFrame(image));
 	});
 	connect(&m_rfb, &RfbClient::failed, this, &ProxmoxDevice::fail);
-
-	// A guest's keyboard takes only so many keys at once: typed text goes out at a steady pace.
-	m_typeTimer.setInterval(8);
-	connect(&m_typeTimer, &QTimer::timeout, this, &ProxmoxDevice::typeNext);
+	connect(&m_rfb, &RfbClient::cursor, this, &Device::pointerShapeChanged);
 }
 
 ProxmoxDevice::~ProxmoxDevice()
@@ -110,8 +107,7 @@ void ProxmoxDevice::fail(const QString &message)
 
 void ProxmoxDevice::dropSocket(bool abort)
 {
-	m_typeTimer.stop();
-	m_typing.clear();
+	m_rfb.stopTyping();
 	if (!m_socket)
 		return;
 	m_socket->disconnect(this);
@@ -272,34 +268,11 @@ void ProxmoxDevice::sendMouseWheel(int dx, int dy)
 	m_rfb.sendWheel(dx, dy);
 }
 
-// VNC has no "type this text": the characters go out as the keys of a US keyboard. A guest with
-// another layout gets other characters for some of them; what has no key there is left out.
+// A QEMU console takes keys, not characters: the text goes out as the keys of a US keyboard.
+// A guest with another layout gets other characters for some of them.
 void ProxmoxDevice::pasteText(const QString &text)
 {
-	for (const QChar character : text) {
-		quint16 usage = 0;
-		bool shift = false;
-		if (character.unicode() > 126 || !hidUsageForAscii(char(character.unicode()), &usage, &shift))
-			continue;
-		if (shift)
-			m_typing.enqueue({Hid::LeftShift, true});
-		m_typing.enqueue({usage, true});
-		m_typing.enqueue({usage, false});
-		if (shift)
-			m_typing.enqueue({Hid::LeftShift, false});
-	}
-	if (!m_typing.isEmpty() && !m_typeTimer.isActive())
-		m_typeTimer.start();
-}
-
-void ProxmoxDevice::typeNext()
-{
-	if (m_typing.isEmpty()) {
-		m_typeTimer.stop();
-		return;
-	}
-	const KeyStep step = m_typing.dequeue();
-	m_rfb.sendKey(step.usage, step.down);
+	m_rfb.typeText(text);
 }
 
 } // namespace kvmux

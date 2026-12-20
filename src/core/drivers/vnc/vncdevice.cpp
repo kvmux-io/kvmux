@@ -1,0 +1,94 @@
+#include "core/drivers/vnc/vncdevice.h"
+
+#include <QLoggingCategory>
+#include <QSslSocket>
+
+Q_LOGGING_CATEGORY(lcVnc, "kvmux.vnc")
+
+namespace kvmux {
+
+VncDevice::VncDevice(const DeviceConfig &config, QObject *parent) : Device(config, parent)
+{
+	connect(&m_rfb, &RfbClient::sendBytes, this, [this](const QByteArray &bytes) {
+		if (m_socket)
+			m_socket->write(bytes);
+	});
+	connect(&m_rfb, &RfbClient::ready, this, [this] { setState(State::Connected); });
+	connect(&m_rfb, &RfbClient::frame, this, [this](const QImage &image) {
+		if (m_videoWanted)
+			emit videoFrame(VideoFrame(image));
+	});
+	connect(&m_rfb, &RfbClient::cursor, this, &Device::pointerShapeChanged);
+	connect(&m_rfb, &RfbClient::failed, this, &VncDevice::fail);
+}
+
+VncDevice::~VncDevice()
+{
+	close();
+}
+
+Capabilities VncDevice::capabilities() const
+{
+	return Capability::Video | Capability::Keyboard | Capability::MouseAbsolute | Capability::PasteText;
+}
+
+void VncDevice::fail(const QString &message)
+{
+	qCWarning(lcVnc).noquote() << config().name << message;
+	dropSocket();
+	setState(State::Failed, message);
+}
+
+void VncDevice::dropSocket()
+{
+	m_rfb.stopTyping();
+	if (!m_socket)
+		return;
+	m_socket->disconnect(this);
+	m_socket->disconnect(&m_rfb);
+	m_socket->abort();
+	m_socket->deleteLater();
+	m_socket = nullptr;
+}
+
+void VncDevice::open()
+{
+	if (state() == State::Connecting || state() == State::Connected)
+		return;
+	clearCertificateRejection();
+	if (config().url.host().isEmpty()) {
+		setState(State::Failed, tr("No address is set for this device"));
+		return;
+	}
+	setState(State::Connecting, tr("Connecting"));
+
+	m_socket = new QSslSocket(this);
+	m_socket->setSocketOption(QAbstractSocket::LowDelayOption, 1); // keys and mouse moves at once
+	connect(m_socket, &QSslSocket::connected, this, [this] { m_rfb.start(config().password); });
+	connect(m_socket, &QSslSocket::readyRead, this, [this] { m_rfb.receive(m_socket->readAll()); });
+	connect(m_socket, &QSslSocket::errorOccurred, this, [this](QAbstractSocket::SocketError error) {
+		if (error == QAbstractSocket::ConnectionRefusedError)
+			fail(tr("Nothing answers there; is the VNC server running, and on this port?"));
+		else if (error == QAbstractSocket::RemoteHostClosedError)
+			fail(tr("The server closed the connection"));
+		else
+			fail(m_socket->errorString());
+	});
+	m_socket->connectToHost(config().url.host(), quint16(config().url.port(5900)));
+}
+
+void VncDevice::close()
+{
+	dropSocket();
+	setState(State::Disconnected);
+}
+
+void VncDevice::startVideo() { m_videoWanted = true; }
+void VncDevice::stopVideo() { m_videoWanted = false; }
+void VncDevice::sendKey(quint16 hidUsage, bool down) { m_rfb.sendKey(hidUsage, down); }
+void VncDevice::sendMouseMoveAbsolute(double x, double y) { m_rfb.sendPointerMove(x, y); }
+void VncDevice::sendMouseButton(MouseButton button, bool down) { m_rfb.sendPointerButton(button, down); }
+void VncDevice::sendMouseWheel(int dx, int dy) { m_rfb.sendWheel(dx, dy); }
+void VncDevice::pasteText(const QString &text) { m_rfb.typeText(text); }
+
+} // namespace kvmux
