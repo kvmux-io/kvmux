@@ -31,6 +31,8 @@ private:
 	void editDevice();
 	void removeDevice();
 	void connectDevice();
+	// Into the system's password store, saying so while that takes long and when it fails.
+	void storePassword(const QString &deviceId, const QString &deviceName, const QString &password);
 	void showSession(kvmux::Session *session);
 	void updateActions();
 	void buildAgentsMenu();

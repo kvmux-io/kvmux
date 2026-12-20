@@ -19,6 +19,7 @@
 #include <QInputDialog>
 #include <QMessageBox>
 #include <QStatusBar>
+#include <QTimer>
 #include <QActionGroup>
 #include <QHBoxLayout>
 #include <QPushButton>
@@ -161,9 +162,30 @@ void MainWindow::addDevice()
 		QMessageBox::warning(this, windowTitle(), tr("Cannot write %1.").arg(m_store.path()));
 		return;
 	}
-	m_secrets.write(id, dialog.password(), [this](const QString &error) {
-		if (!error.isEmpty())
-			QMessageBox::warning(this, windowTitle(), tr("The password could not be stored: %1").arg(error));
+	if (!dialog.password().isEmpty())
+		storePassword(id, dialog.config().name, dialog.password());
+}
+
+void MainWindow::storePassword(const QString &deviceId, const QString &deviceName, const QString &password)
+{
+	// The system's store may ask the person something first, in a window of its own that can
+	// open behind this one (a keyring that has no password yet, a locked keychain).
+	auto *slow = new QTimer(this);
+	slow->setSingleShot(true);
+	connect(slow, &QTimer::timeout, this, [this, deviceName] {
+		statusBar()->showMessage(tr("Waiting for your system's password store to take the password of %1. It may be asking you something in a window of its own.").arg(deviceName));
+	});
+	slow->start(1500);
+	m_secrets.write(deviceId, password, [this, slow, deviceName](const QString &error) {
+		slow->deleteLater();
+		statusBar()->showMessage(m_store.path());
+		if (error.isEmpty())
+			return;
+		QString message = tr("%1 is saved, but its password could not be stored: %2").arg(deviceName, error);
+#if defined(Q_OS_LINUX)
+		message += QLatin1Char('\n') + tr("kvmux keeps passwords in the desktop's keyring (GNOME Keyring, KWallet or another secret service), and never in its own files. Without one it cannot keep the password.");
+#endif
+		QMessageBox::warning(this, windowTitle(), message);
 	});
 }
 
@@ -180,7 +202,7 @@ void MainWindow::editDevice()
 		return;
 	}
 	if (!dialog.password().isEmpty())
-		m_secrets.write(config->id, dialog.password());
+		storePassword(config->id, dialog.config().name, dialog.password());
 }
 
 void MainWindow::removeDevice()

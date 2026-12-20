@@ -70,7 +70,9 @@ cmake --build --preset unix
 `kvmux` without arguments opens the device list: add your KVMs there, then double-click one to
 open its window. Several can be open at once. The list is a JSON file in your configuration
 folder (the window's status line shows where); passwords are in the system's password store,
-never in that file.
+never in that file: Credential Manager on Windows, the Keychain on macOS, the desktop's keyring
+(a secret service such as GNOME Keyring or KWallet) on Linux. A Linux session that has no
+keyring yet asks you to make one when the first password is saved.
 
 A KVM with a self-signed certificate asks once whether to trust it. kvmux then accepts exactly
 that certificate for that device, and warns if it ever changes.
@@ -164,6 +166,8 @@ The token is in `mcp.json` beside `devices.json`. Whoever has it can use your de
 | `mouse_move`, `mouse_click`, `mouse_drag`, `mouse_scroll` | In pixels of the device's screen |
 | `key` | Combinations such as `ctrl+alt+delete`, one after the other |
 | `type_text` | Text, typed as key presses |
+| `list_ports` | The computers behind a device that has several (a Proxmox server saved without a VM ID). The other tools then take one of them in `port` |
+| `media_status`, `media_mount_image`, `media_share_files`, `media_disconnect` | A Comet's virtual drive: an image as a CD, or the file store as a USB flash drive |
 
 ## Adding a driver
 
