@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
 # Provides the imported target kvmux::ffmpeg (libavcodec, libavutil, libswscale).
 # Only LGPL builds of FFmpeg, linked dynamically. Decoding needs nothing from the GPL parts.
 #

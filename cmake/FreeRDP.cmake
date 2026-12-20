@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
 # Provides the imported target kvmux::freerdp and sets KVMUX_HAVE_RDP, when FreeRDP 3 is found.
 # FreeRDP (Apache-2.0) is what the RDP driver is built on. It is optional: without it kvmux
 # builds as before, with no "Windows Remote Desktop" device type.

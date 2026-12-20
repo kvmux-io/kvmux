@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 #include "core/drivers/proxmox/proxmoxdevice.h"
 
 #include "core/keymap.h"

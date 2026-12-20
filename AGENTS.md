@@ -17,9 +17,10 @@
 
 ## Licence
 
-- kvmux may be open-sourced later and must also be able to stay closed. Use only Qt modules that
-  the open-source edition offers under the LGPL, and an LGPL build of FFmpeg, both linked
-  dynamically. The allowed Qt modules are listed in the top `CMakeLists.txt`, and nowhere else;
+- kvmux is open source under the Apache License 2.0. A new source file starts with the line
+  `// SPDX-License-Identifier: Apache-2.0` (`#` in CMake and scripts).
+- Use only Qt modules that the open-source edition offers under the LGPL, and an LGPL build of
+  FFmpeg, both linked dynamically, and no dependency under the GPL. The allowed Qt modules are listed in the top `CMakeLists.txt`, and nowhere else;
   check a module's licence before adding it there.
 
 ## Qt version

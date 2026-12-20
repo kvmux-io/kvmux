@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
 # The headless core: devices, drivers, decoding. No widgets; the GUI, the CLI and (later) the MCP
 # server are front ends on top of it.
 qt_add_library(kvmux_core STATIC

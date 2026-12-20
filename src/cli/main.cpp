@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 // kvmux-cli: the core without windows. Each command is also a test of one path through it.
 //
 // A device is named either by --device NAME (a saved one, see "add"), or by --url with

@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
 # Provides the target kvmux::keychain: QtKeychain (BSD licence), which stores passwords in the
 # system's own store: Windows Credential Manager, macOS Keychain, libsecret or KWallet on Linux.
 # Built from source at a pinned commit, as a static library.

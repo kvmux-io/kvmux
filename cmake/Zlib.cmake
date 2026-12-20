@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
 # Provides the imported target kvmux::zlib: zlib's decompressor, for the compressed encodings of
 # VNC. zlib has its own permissive licence.
 #

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 #include "core/gpu/d3d11share.h"
 
 #include <QLoggingCategory>

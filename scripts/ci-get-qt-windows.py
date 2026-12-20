@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
 """Downloads a Qt kit for Windows from Qt's own server and unpacks it. For CI.
 
     ci-get-qt-windows.py VERSION KIT OUTDIR [MODULE...]

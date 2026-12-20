@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
 qt_add_executable(kvmux WIN32 MACOSX_BUNDLE
 	main.cpp
 	mainwindow.h mainwindow.cpp
