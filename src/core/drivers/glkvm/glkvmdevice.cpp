@@ -1,5 +1,7 @@
 #include "core/drivers/glkvm/glkvmdevice.h"
 
+#include <QFile>
+#include <QFileInfo>
 #include <QJsonDocument>
 #include <QLoggingCategory>
 #include <QNetworkAccessManager>
@@ -50,7 +52,7 @@ GlkvmDevice::~GlkvmDevice()
 Capabilities GlkvmDevice::capabilities() const
 {
 	return Capability::Video | Capability::Keyboard | Capability::MouseAbsolute | Capability::MouseRelative
-		| Capability::PasteText;
+		| Capability::PasteText | Capability::VirtualMedia;
 }
 
 QUrl GlkvmDevice::apiUrl(const QString &path, bool webSocket) const
@@ -321,6 +323,169 @@ void GlkvmDevice::pasteText(const QString &text)
 	QNetworkReply *reply = m_network->post(request, text.toUtf8());
 	allowSelfSigned(reply);
 	connect(reply, &QNetworkReply::finished, reply, &QObject::deleteLater);
+}
+
+QUrl GlkvmDevice::mediaUrl(const QString &call, const QList<QPair<QString, QString>> &query) const
+{
+	QUrl url = apiUrl(QStringLiteral("/api/msd") + call);
+	QUrlQuery items;
+	for (const auto &item : query)
+		items.addQueryItem(item.first, QString::fromUtf8(QUrl::toPercentEncoding(item.second)));
+	if (!query.isEmpty())
+		url.setQuery(items.query(QUrl::FullyEncoded), QUrl::StrictMode);
+	return url;
+}
+
+void GlkvmDevice::refreshMedia()
+{
+	if (state() != State::Connected)
+		return;
+	QNetworkRequest request(mediaUrl({}));
+	request.setRawHeader("Cookie", "auth_token=" + m_token);
+	request.setTransferTimeout(10000);
+	QNetworkReply *reply = m_network->get(request);
+	allowSelfSigned(reply);
+	connect(reply, &QNetworkReply::finished, this, [this, reply] {
+		reply->deleteLater();
+		if (reply->error() != QNetworkReply::NoError) {
+			emit mediaFailed(tr("The device did not tell its virtual media: %1").arg(reply->errorString()));
+			return;
+		}
+		const QJsonObject result = QJsonDocument::fromJson(reply->readAll()).object().value(QLatin1String("result")).toObject();
+		const QJsonObject drive = result.value(QLatin1String("drive")).toObject();
+		const QJsonObject storage = result.value(QLatin1String("storage")).toObject();
+		m_msd.known = true;
+		m_msd.available = result.value(QLatin1String("enabled")).toBool() && result.value(QLatin1String("online")).toBool();
+		m_msd.busy = result.value(QLatin1String("busy")).toBool();
+		m_msd.connected = drive.value(QLatin1String("connected")).toBool();
+		m_msd.image = drive.value(QLatin1String("image")).toObject().value(QLatin1String("name")).toString();
+		m_msd.cdrom = drive.value(QLatin1String("cdrom")).toBool();
+		m_msd.writable = drive.value(QLatin1String("rw")).toBool();
+		m_msd.images.clear();
+		const QJsonObject images = storage.value(QLatin1String("images")).toObject();
+		for (auto it = images.begin(); it != images.end(); ++it) {
+			const QJsonObject image = it.value().toObject();
+			m_msd.images.append({it.key(), qint64(image.value(QLatin1String("size")).toDouble()), image.value(QLatin1String("complete")).toBool(true)});
+		}
+		// One store, or several parts of it: the first is where images go.
+		const QJsonObject parts = storage.value(QLatin1String("parts")).toObject();
+		const QJsonObject part = parts.isEmpty() ? storage : parts.begin().value().toObject();
+		m_msd.storeSize = qint64(part.value(QLatin1String("size")).toDouble());
+		m_msd.storeFree = qint64(part.value(QLatin1String("free")).toDouble());
+		emit mediaChanged();
+	});
+}
+
+QNetworkReply *GlkvmDevice::mediaCall(const QUrl &url, QIODevice *body, std::function<void()> then)
+{
+	QNetworkRequest request(url);
+	request.setRawHeader("Cookie", "auth_token=" + m_token);
+	QNetworkReply *reply;
+	if (body) {
+		request.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/octet-stream"));
+		reply = m_network->post(request, body); // as long as it takes
+	} else {
+		request.setTransferTimeout(30000);
+		reply = m_network->post(request, QByteArray());
+	}
+	allowSelfSigned(reply);
+	connect(reply, &QNetworkReply::finished, this, [this, reply, then = std::move(then)] {
+		reply->deleteLater();
+		if (reply->error() == QNetworkReply::NoError) {
+			then();
+			return;
+		}
+		// kvmd says why in the body: {"ok": false, "result": {"error_msg": ...}}.
+		const QString why = QJsonDocument::fromJson(reply->readAll()).object().value(QLatin1String("result")).toObject()
+			.value(QLatin1String("error_msg")).toString();
+		const bool cancelled = reply->error() == QNetworkReply::OperationCanceledError;
+		mediaDone();
+		if (!cancelled)
+			emit mediaFailed(why.isEmpty() ? reply->errorString() : why);
+	});
+	return reply;
+}
+
+void GlkvmDevice::mediaDone()
+{
+	m_msd.working = false;
+	m_msd.uploading.clear();
+	m_msd.uploadDone = m_msd.uploadTotal = 0;
+	refreshMedia(); // tells the new state
+	// The store's list follows a moment later (a deleted image is still listed at first).
+	QTimer::singleShot(1500, this, &GlkvmDevice::refreshMedia);
+}
+
+void GlkvmDevice::insertMedia(const QString &image, bool cdrom, bool writable)
+{
+	if (state() != State::Connected || m_msd.working)
+		return;
+	m_msd.working = true;
+	emit mediaChanged();
+	const auto choose = [this, image, cdrom, writable] {
+		const QUrl params = mediaUrl(QStringLiteral("/set_params"), {{QStringLiteral("image"), image},
+			{QStringLiteral("cdrom"), cdrom ? QStringLiteral("1") : QStringLiteral("0")},
+			{QStringLiteral("rw"), writable && !cdrom ? QStringLiteral("1") : QStringLiteral("0")}});
+		mediaCall(params, nullptr, [this] {
+			mediaCall(mediaUrl(QStringLiteral("/set_connected"), {{QStringLiteral("connected"), QStringLiteral("1")}}), nullptr, [this] { mediaDone(); });
+		});
+	};
+	// kvmd changes the drive only while the machine does not see it.
+	if (m_msd.connected)
+		mediaCall(mediaUrl(QStringLiteral("/set_connected"), {{QStringLiteral("connected"), QStringLiteral("0")}}), nullptr, choose);
+	else
+		choose();
+}
+
+void GlkvmDevice::ejectMedia()
+{
+	if (state() != State::Connected || m_msd.working)
+		return;
+	m_msd.working = true;
+	emit mediaChanged();
+	mediaCall(mediaUrl(QStringLiteral("/set_connected"), {{QStringLiteral("connected"), QStringLiteral("0")}}), nullptr, [this] { mediaDone(); });
+}
+
+void GlkvmDevice::uploadMedia(const QString &localFile)
+{
+	if (state() != State::Connected || m_msd.working)
+		return;
+	auto *file = new QFile(localFile);
+	if (!file->open(QIODevice::ReadOnly)) {
+		emit mediaFailed(tr("Cannot read %1: %2").arg(localFile, file->errorString()));
+		delete file;
+		return;
+	}
+	m_msd.working = true;
+	m_msd.uploading = QFileInfo(localFile).fileName();
+	m_msd.uploadDone = 0;
+	m_msd.uploadTotal = file->size();
+	emit mediaChanged();
+	m_upload = mediaCall(mediaUrl(QStringLiteral("/write"), {{QStringLiteral("image"), m_msd.uploading}, {QStringLiteral("remove_incomplete"), QStringLiteral("1")}}),
+		file, [this] { mediaDone(); });
+	file->setParent(m_upload);
+	connect(m_upload, &QNetworkReply::uploadProgress, this, [this](qint64 sent, qint64 total) {
+		if (total <= 0)
+			return;
+		m_msd.uploadDone = sent;
+		m_msd.uploadTotal = total;
+		emit mediaChanged();
+	});
+}
+
+void GlkvmDevice::cancelMediaUpload()
+{
+	if (m_upload)
+		m_upload->abort();
+}
+
+void GlkvmDevice::removeMedia(const QString &image)
+{
+	if (state() != State::Connected || m_msd.working)
+		return;
+	m_msd.working = true;
+	emit mediaChanged();
+	mediaCall(mediaUrl(QStringLiteral("/remove"), {{QStringLiteral("image"), image}}), nullptr, [this] { mediaDone(); });
 }
 
 QString GlkvmDevice::keyName(quint16 usage)

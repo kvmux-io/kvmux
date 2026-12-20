@@ -20,6 +20,13 @@ void Device::sendMouseButton(MouseButton, bool) {}
 void Device::sendMouseWheel(int, int) {}
 void Device::pasteText(const QString &) {}
 void Device::selectPort(const QString &) {}
+MediaState Device::mediaState() const { return {}; }
+void Device::refreshMedia() {}
+void Device::insertMedia(const QString &, bool, bool) {}
+void Device::ejectMedia() {}
+void Device::uploadMedia(const QString &) {}
+void Device::cancelMediaUpload() {}
+void Device::removeMedia(const QString &) {}
 
 void Device::tapKeys(const QList<quint16> &hidUsages)
 {

@@ -11,6 +11,11 @@
 //   kvmux-cli click 0.5 0.5 --device desk                move there, then a left click
 //   kvmux-cli tap e0 e2 4c --device desk                 keys together (hex HID usages): Ctrl+Alt+Delete
 //   kvmux-cli paste "some text" --device desk            type text
+//   kvmux-cli media --device desk                        virtual media: the drive and the image store
+//   kvmux-cli media upload boot.iso --device desk        (give --timeout for a large file)
+//   kvmux-cli media insert boot.iso cdrom --device desk  connect it as a CD; without cdrom, a flash drive
+//   kvmux-cli media eject --device desk
+//   kvmux-cli media remove boot.iso --device desk
 //   kvmux-cli latency --device desk                      time mouse moves until they show in the picture
 //   kvmux-cli mcp                                        an MCP server on standard input and output
 //   kvmux-cli serve [--port N]                           an MCP server over HTTP, without windows
@@ -61,6 +66,8 @@ int argumentCount(const QString &command)
 		return 2;
 	if (command == QLatin1String("tap"))
 		return -2;
+	if (command == QLatin1String("media"))
+		return -1;
 	if (command == QLatin1String("snapshot") || command == QLatin1String("latency") || command == QLatin1String("devices")
 		|| command == QLatin1String("ports")
 		|| command == QLatin1String("add") || command == QLatin1String("mcp") || command == QLatin1String("serve"))
@@ -80,7 +87,7 @@ int main(int argc, char *argv[])
 	parser.setApplicationDescription(QStringLiteral("kvmux without windows."));
 	parser.addHelpOption();
 	parser.addPositionalArgument(QStringLiteral("command"),
-		QStringLiteral("devices | add | remove NAME | ports | snapshot | move X Y | click X Y | tap USAGE... | paste TEXT | latency | mcp | serve"));
+		QStringLiteral("devices | add | remove NAME | ports | media [insert NAME [cdrom] [rw] | eject | upload FILE | remove NAME] | snapshot | move X Y | click X Y | tap USAGE... | paste TEXT | latency | mcp | serve"));
 	addDeviceOptions(parser);
 	parser.addOptions({
 		{QStringLiteral("device"), QStringLiteral("A saved device, by name."), QStringLiteral("name")},
@@ -276,6 +283,49 @@ int main(int argc, char *argv[])
 
 	QObject::connect(&quiet, &QTimer::timeout, &app, [&] { onFrame(true); });
 
+	// media: read the state, do what was asked, and print the state after it.
+	const bool isMedia = command == QLatin1String("media");
+	bool mediaAsked = false;
+	const auto onMedia = [&] {
+		const MediaState media = device->mediaState();
+		if (!media.known)
+			return;
+		const QString action = arguments.value(1);
+		if (!mediaAsked) {
+			mediaAsked = true;
+			if (action == QLatin1String("insert") && arguments.size() >= 3)
+				device->insertMedia(arguments.at(2), arguments.mid(3).contains(QLatin1String("cdrom")), arguments.mid(3).contains(QLatin1String("rw")));
+			else if (action == QLatin1String("eject"))
+				device->ejectMedia();
+			else if (action == QLatin1String("upload") && arguments.size() == 3)
+				device->uploadMedia(arguments.at(2));
+			else if (action == QLatin1String("remove") && arguments.size() == 3)
+				device->removeMedia(arguments.at(2));
+			else if (!action.isEmpty()) {
+				err << "media: insert NAME [cdrom] [rw] | eject | upload FILE | remove NAME" << Qt::endl;
+				QCoreApplication::exit(2);
+				return;
+			}
+			if (!action.isEmpty())
+				return; // the state after it comes next
+		}
+		if (media.working) {
+			if (!media.uploading.isEmpty() && media.uploadTotal > 0)
+				err << "\r" << media.uploading << ": " << (media.uploadDone * 100 / media.uploadTotal) << " %" << Qt::flush;
+			return;
+		}
+		if (arguments.value(1) == QLatin1String("upload"))
+			err << Qt::endl; // after the progress line
+		if (!media.available)
+			out << "The device has no virtual drive now" << Qt::endl;
+		out << "Drive: " << (media.image.isEmpty() ? QStringLiteral("empty") : media.image) << ", " << (media.cdrom ? "CD" : "flash drive")
+			<< (media.writable ? ", writable" : ", read-only") << ", " << (media.connected ? "connected" : "not connected") << Qt::endl;
+		out << "Store: " << media.storeFree / 1000000 << " MB free of " << media.storeSize / 1000000 << " MB" << Qt::endl;
+		for (const MediaImage &image : media.images)
+			out << "  " << image.name << "  " << image.size << " bytes" << (image.complete ? "" : "  (incomplete)") << Qt::endl;
+		QCoreApplication::exit(0);
+	};
+
 	const auto start = [&](const DeviceConfig &ready) {
 		device = DriverRegistry::instance().create(ready, &app);
 		if (!device) {
@@ -313,8 +363,20 @@ int main(int argc, char *argv[])
 				if (device->ports().isEmpty())
 					err << "This device lists no ports" << Qt::endl;
 				QCoreApplication::exit(0);
+			} else if (state == Device::State::Connected && isMedia) {
+				if (!device->capabilities().testFlag(Capability::VirtualMedia)) {
+					err << "This device has no virtual media" << Qt::endl;
+					QCoreApplication::exit(1);
+				} else {
+					device->refreshMedia();
+				}
 			} else if (state == Device::State::Connected && !isSnapshot && !isLatency)
 				sendInput();
+		});
+		QObject::connect(device, &Device::mediaChanged, &app, [&] { if (isMedia) onMedia(); });
+		QObject::connect(device, &Device::mediaFailed, &app, [&](const QString &message) {
+			err << "Virtual media: " << message << Qt::endl;
+			QCoreApplication::exit(1);
 		});
 		feed = new VideoFeed(device, device);
 		QObject::connect(feed, &VideoFeed::frameReady, &app, [&] { onFrame(false); });

@@ -3,9 +3,11 @@
 #include "core/device.h"
 
 #include <QJsonObject>
+#include <QPointer>
 #include <QTimer>
 
 class QNetworkAccessManager;
+class QIODevice;
 class QNetworkReply;
 class QSslError;
 class QWebSocket;
@@ -23,6 +25,11 @@ namespace kvmux {
 //   WS   /api/media/ws                        video: a JSON "media" event names the formats,
 //                                             {"event_type":"start",...} asks for one, then each
 //                                             binary message is [1, keyframe, Annex B...].
+//   GET  /api/msd                             virtual media: the drive and the image store.
+//   POST /api/msd/set_params?image=&cdrom=&rw=   what is in the drive (only while disconnected)
+//   POST /api/msd/set_connected?connected=    shows the drive to the machine, or takes it away
+//   POST /api/msd/write?image=                the body becomes an image in the store
+//   POST /api/msd/remove?image=
 //   Both sockets: the client sends the byte 0 as a heartbeat; kvmd answers 255.
 class GlkvmDevice : public Device {
 	Q_OBJECT
@@ -44,6 +51,14 @@ public:
 	void sendMouseWheel(int dx, int dy) override;
 	void pasteText(const QString &text) override;
 
+	MediaState mediaState() const override { return m_msd; }
+	void refreshMedia() override;
+	void insertMedia(const QString &image, bool cdrom, bool writable) override;
+	void ejectMedia() override;
+	void uploadMedia(const QString &localFile) override;
+	void cancelMediaUpload() override;
+	void removeMedia(const QString &image) override;
+
 	// The name kvmd uses for a key (the web's KeyboardEvent.code), or an empty string.
 	static QString keyName(quint16 hidUsage);
 
@@ -58,6 +73,11 @@ private:
 	void onMediaText(const QString &message);
 	void onMediaBinary(const QByteArray &message);
 	void fail(const QString &message);
+	QUrl mediaUrl(const QString &call, const QList<QPair<QString, QString>> &query = {}) const;
+	// Posts one virtual-media call. then runs when the device took it; otherwise the change
+	// under way ends with mediaFailed().
+	QNetworkReply *mediaCall(const QUrl &url, QIODevice *body, std::function<void()> then);
+	void mediaDone();
 
 	QNetworkAccessManager *m_network = nullptr;
 	QWebSocket *m_session = nullptr;
@@ -65,6 +85,8 @@ private:
 	QTimer m_heartbeat;
 	QByteArray m_token;
 	bool m_videoWanted = false;
+	MediaState m_msd;
+	QPointer<QNetworkReply> m_upload;
 	Codec m_codec = Codec::H264;
 };
 

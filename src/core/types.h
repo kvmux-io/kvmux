@@ -44,6 +44,7 @@ enum class Capability {
 	PasteText = 1 << 4,
 	PortSwitch = 1 << 5,
 	Power = 1 << 6,
+	VirtualMedia = 1 << 7, // a drive the device shows to the machine, from image files it stores
 };
 Q_DECLARE_FLAGS(Capabilities, Capability)
 Q_DECLARE_OPERATORS_FOR_FLAGS(Capabilities)
@@ -56,6 +57,31 @@ struct PortInfo {
 	QString detail;        // for a person: what it is, where it runs
 	bool active = false;   // the one this device shows
 	bool available = true; // false: it cannot be opened now (a guest that is stopped)
+};
+
+// Virtual media: the device plays a USB drive (a CD or a flash drive) for the machine behind
+// it, from an image file in the device's own store.
+struct MediaImage {
+	QString name;
+	qint64 size = 0;
+	bool complete = true; // false: an upload that did not finish
+};
+
+struct MediaState {
+	bool known = false;     // the device has told its state
+	bool available = false; // it has a drive to offer
+	bool busy = false;      // the device works on its store
+	bool working = false;   // a change asked through this Device is on its way
+	bool connected = false; // the machine sees the drive
+	QString image;          // the image in the drive; empty: none
+	bool cdrom = false;     // the drive is a CD drive, otherwise a flash drive
+	bool writable = false;  // the machine may write to a flash drive
+	QList<MediaImage> images;
+	qint64 storeSize = 0;
+	qint64 storeFree = 0;
+	QString uploading; // an upload through this Device: the image's name
+	qint64 uploadDone = 0;
+	qint64 uploadTotal = 0;
 };
 
 // How to reach one device. The password is held in memory only.

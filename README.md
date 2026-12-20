@@ -111,6 +111,17 @@ kvmux-cli add --name office-pc --driver rdp --url rdp://pc.example \
     --user alice --set width=2560 --set height=1440 --password-file password.txt
 ```
 
+A Comet can play a USB drive for the machine behind it (virtual media), from an image file in
+its own store. In a session window: **Session > Virtual Media...**. From the command line:
+
+```
+kvmux-cli media --device desk                         the drive and the images in the store
+kvmux-cli media upload boot.iso --device desk --timeout 600
+kvmux-cli media insert boot.iso cdrom --device desk   as a CD; without "cdrom" a flash drive, with "rw" a writable one
+kvmux-cli media eject --device desk
+kvmux-cli media remove boot.iso --device desk
+```
+
 A Proxmox server saved without `vmid` has several machines behind it. `kvmux-cli ports --device
 NAME` lists them; add `--set vmid=ID` to another command to use one of them.
 
@@ -160,6 +171,9 @@ names the driver's own settings (`fields`), which the device dialog shows and `-
 A driver delivers its video in one of two ways: compressed packets (`videoPacket`), which the
 core decodes, or finished pictures (`videoFrame`). `kvmux::VideoFeed` gives a front end the
 newest picture either way.
+
+A device that can show image files to the machine as a drive reports `Capability::VirtualMedia`
+and implements the media calls (`mediaState`, `insertMedia`, `uploadMedia` and the rest).
 
 A device whose picture has no mouse pointer in it sends the pointer's shape with
 `pointerShapeChanged`; the window then shows that as its own pointer.

@@ -1,6 +1,7 @@
 #include "sessionwindow.h"
 
 #include "certificateprompt.h"
+#include "mediadialog.h"
 
 #include "controlbanner.h"
 #include "fullscreenbar.h"
@@ -125,6 +126,14 @@ void SessionWindow::buildMenus()
 	again->setShortcut(QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_R));
 	m_giveControl = session->addAction(tr("Give Control Back to the Agent"), this, [this] { m_session->setControl(Session::Control::Agent); });
 	m_giveControl->setEnabled(false);
+	if (m_device->capabilities().testFlag(Capability::VirtualMedia)) {
+		QAction *media = session->addAction(tr("Virtual Media..."), this, [this] {
+			auto *dialog = new MediaDialog(m_device, this);
+			dialog->setAttribute(Qt::WA_DeleteOnClose);
+			dialog->show(); // beside the picture: the machine's reaction is the point
+		});
+		media->setObjectName(QStringLiteral("virtualMedia"));
+	}
 	session->addSeparator();
 	QAction *closeWindow = session->addAction(tr("Close"), this, &SessionWindow::close);
 	closeWindow->setShortcut(QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_W));

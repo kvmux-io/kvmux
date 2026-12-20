@@ -52,6 +52,19 @@ public:
 	virtual void pasteText(const QString &text);
 	virtual void selectPort(const QString &portId);
 
+	// Virtual media (Capability::VirtualMedia). Every call returns at once; mediaChanged() tells
+	// each new state, and mediaFailed() what the device refused. While a change is on its way,
+	// mediaState().working is set.
+	virtual MediaState mediaState() const;
+	virtual void refreshMedia();
+	// Puts an image from the device's store into the drive and connects the drive to the
+	// machine, as a CD drive or as a flash drive (writable only then).
+	virtual void insertMedia(const QString &image, bool cdrom, bool writable);
+	virtual void ejectMedia(); // disconnects the drive; the image stays chosen
+	virtual void uploadMedia(const QString &localFile); // into the store, under the file's name
+	virtual void cancelMediaUpload();
+	virtual void removeMedia(const QString &image); // deletes it from the store
+
 	// Presses the keys in order, then releases them in reverse: a combination such as
 	// Ctrl+Alt+Delete, or a single key. Returns at once; the events go out over the next moments.
 	void tapKeys(const QList<quint16> &hidUsages);
@@ -65,6 +78,8 @@ signals:
 	void videoFrame(const kvmux::VideoFrame &frame);
 	void videoReset(); // the stream starts anew (a new resolution, a new source)
 	void portsChanged();
+	void mediaChanged();
+	void mediaFailed(const QString &message);
 	// From a device whose picture has no mouse pointer in it (a remote desktop, which sends the
 	// pointer apart): the pointer's shape there, for a front end to show as its own pointer over
 	// the picture. A null image is the usual arrow; a transparent one, no pointer at all.
