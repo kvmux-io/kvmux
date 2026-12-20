@@ -899,8 +899,10 @@ QString RdpLink::connectError(rdpContext *context) const
 	case FREERDP_ERROR_DNS_ERROR:
 		return RdpDevice::tr("The computer was not found");
 	case FREERDP_ERROR_CONNECT_FAILED:
-	case FREERDP_ERROR_CONNECT_TRANSPORT_FAILED:
 		return RdpDevice::tr("The computer does not answer; is Remote Desktop switched on there?");
+	case FREERDP_ERROR_CONNECT_TRANSPORT_FAILED:
+		// The computer answered, and the connection ended in the security exchange or the login.
+		return RdpDevice::tr("The computer ended the connection while logging in; it may have refused the login");
 	case FREERDP_ERROR_SUCCESS:
 		return RdpDevice::tr("The connection failed");
 	default:
