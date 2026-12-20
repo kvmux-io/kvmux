@@ -22,7 +22,9 @@ namespace kvmux {
 class McpHttpServer : public QObject {
 	Q_OBJECT
 public:
-	static constexpr quint16 kDefaultPort = 47610;
+	// Below the ranges systems take outgoing ports from (Linux from 32768, Windows from 49152),
+	// and below 44620 to 48715, which a Windows with WSL in mirrored mode keeps for WSL.
+	static constexpr quint16 kDefaultPort = 18610;
 
 	explicit McpHttpServer(McpServer *server, QObject *parent = nullptr);
 	~McpHttpServer() override;

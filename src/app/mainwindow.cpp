@@ -15,6 +15,7 @@
 #include <QMenuBar>
 #include <QSettings>
 #include <QListWidget>
+#include <QInputDialog>
 #include <QMessageBox>
 #include <QStatusBar>
 #include <QActionGroup>
@@ -278,6 +279,23 @@ void MainWindow::buildAgentsMenu()
 		QSettings().setValue(QStringLiteral("mcp/enabled"), on);
 		applyAgentSettings();
 	});
+	QAction *port = agents->addAction(tr("Port..."));
+	port->setObjectName(QStringLiteral("agentPort"));
+	connect(port, &QAction::triggered, this, [this] {
+		QSettings settings;
+		const int now = settings.value(QStringLiteral("mcp/port"), McpHttpServer::kDefaultPort).toInt();
+		bool ok = false;
+		const int wanted = QInputDialog::getInt(this, tr("MCP Server Port"),
+			tr("The port agents connect to on this computer (usually %1).\nClients set up with a fixed address need the new one.")
+				.arg(McpHttpServer::kDefaultPort), now, 1024, 65535, 1, &ok);
+		if (!ok || wanted == now)
+			return;
+		settings.setValue(QStringLiteral("mcp/port"), wanted);
+		if (m_http.isListening()) { // again, on the new port
+			m_http.close();
+			applyAgentSettings();
+		}
+	});
 	connect(m_showAgents, &QAction::toggled, this, [this](bool on) {
 		QSettings().setValue(QStringLiteral("mcp/view"), on);
 		applyAgentSettings();
@@ -305,5 +323,11 @@ void MainWindow::applyAgentSettings()
 		m_http.close();
 	}
 	m_copyAgentSetup->setEnabled(m_http.isListening());
-	m_agentStatus->setText(m_http.isListening() ? tr("Agents: on, port %1").arg(m_http.port()) : tr("Agents: off"));
+	const int wanted = QSettings().value(QStringLiteral("mcp/port"), McpHttpServer::kDefaultPort).toInt();
+	if (!m_http.isListening())
+		m_agentStatus->setText(tr("Agents: off"));
+	else if (m_http.port() == wanted)
+		m_agentStatus->setText(tr("Agents: on, port %1").arg(m_http.port()));
+	else // the port was taken: say so, a client with a fixed address will not find this one
+		m_agentStatus->setText(tr("Agents: on, port %1 (%2 is taken)").arg(m_http.port()).arg(wanted));
 }

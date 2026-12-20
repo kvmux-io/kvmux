@@ -132,7 +132,8 @@ Without a running kvmux, `kvmux-cli mcp` serves the devices itself, without wind
 
 A client that speaks HTTP can connect directly: **Agents > Copy the Connection Settings** gives
 the address and the token it must send. The server listens on this computer only
-(`127.0.0.1`), by default on port 47610, or on a free port when that one is taken.
+(`127.0.0.1`), by default on port 18610 (Agents > Port... changes it), or on a free port when that one is
+taken.
 `kvmux-cli serve` is the same server without windows.
 
 The token is in `mcp.json` beside `devices.json`. Whoever has it can use your devices.
