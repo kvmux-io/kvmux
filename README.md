@@ -18,11 +18,11 @@ still to come.
 
 ## Build
 
-Needs Qt 6.8 or later, CMake, Ninja and a C++20 compiler. FFmpeg (LGPL build) is downloaded on
+Needs Qt 6.12 or later, CMake, Ninja and a C++20 compiler. FFmpeg (LGPL build) is downloaded on
 Windows and taken from the system (`pkg-config`) on macOS and Linux.
 
 Every build needs `KVMUX_QT_DIR`: the Qt kit to build against, for example
-`C:\Qt\6.x.y\msvc2022_64`. Set it in your environment, or in a `CMakeUserPresets.json` of your own
+`C:\Qt\6.x.y\msvc2022_64` (on Windows on ARM: `msvc2022_arm64`). Set it in your environment, or in a `CMakeUserPresets.json` of your own
 (git ignores that file).
 
 Windows, from any prompt:

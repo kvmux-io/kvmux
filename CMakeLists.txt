@@ -13,7 +13,7 @@ set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
 # VirtualKeyboard, Mqtt, Coap, OpcUa, VncServer, Quick3D, and others. Check before adding.
 set(KVMUX_QT_CORE_MODULES Core Gui Network WebSockets)
 set(KVMUX_QT_APP_MODULES Widgets Multimedia MultimediaWidgets)
-find_package(Qt6 6.8 REQUIRED COMPONENTS ${KVMUX_QT_CORE_MODULES} ${KVMUX_QT_APP_MODULES})
+find_package(Qt6 6.12 REQUIRED COMPONENTS ${KVMUX_QT_CORE_MODULES} ${KVMUX_QT_APP_MODULES})
 qt_standard_project_setup()
 
 include(cmake/FFmpeg.cmake)

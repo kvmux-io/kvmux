@@ -2,13 +2,19 @@
 # Only LGPL builds of FFmpeg, linked dynamically. Decoding needs nothing from the GPL parts.
 #
 # Windows: unless KVMUX_FFMPEG_DIR names an unpacked build (with include/, lib/, bin/),
-# a prebuilt LGPL shared build is downloaded at configure time.
+# a prebuilt LGPL shared build is downloaded at configure time, for x64 or for ARM64.
 # macOS and Linux: the system packages, found with pkg-config.
 
 set(KVMUX_FFMPEG_DIR "" CACHE PATH "Unpacked FFmpeg build (include/, lib/, bin/); Windows only")
+# The package for the processor this build is for: x64, or ARM64.
+if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(ARM64|arm64|aarch64)$")
+	set(KVMUX_FFMPEG_WIN_ARCH winarm64)
+else()
+	set(KVMUX_FFMPEG_WIN_ARCH win64)
+endif()
 set(KVMUX_FFMPEG_WIN_URL
-	"https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-n9.1-latest-win64-lgpl-shared-9.1.zip"
-	CACHE STRING "Prebuilt LGPL shared FFmpeg for Windows x64")
+	"https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-n9.1-latest-${KVMUX_FFMPEG_WIN_ARCH}-lgpl-shared-9.1.zip"
+	CACHE STRING "Prebuilt LGPL shared FFmpeg for Windows")
 
 add_library(kvmux_ffmpeg INTERFACE)
 add_library(kvmux::ffmpeg ALIAS kvmux_ffmpeg)
