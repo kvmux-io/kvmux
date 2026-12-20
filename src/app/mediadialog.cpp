@@ -2,7 +2,6 @@
 
 #include "core/device.h"
 
-#include <QCheckBox>
 #include <QDialogButtonBox>
 #include <QFileDialog>
 #include <QHBoxLayout>
@@ -12,7 +11,6 @@
 #include <QMessageBox>
 #include <QProgressBar>
 #include <QPushButton>
-#include <QRadioButton>
 #include <QTimer>
 #include <QVBoxLayout>
 
@@ -34,7 +32,7 @@ MediaDialog::MediaDialog(Device *device, QWidget *parent) : QDialog(parent), m_d
 
 	m_images = new QListWidget(this);
 	m_images->setObjectName(QStringLiteral("mediaImages"));
-	m_images->setAccessibleName(tr("Images on the device"));
+	m_images->setAccessibleName(tr("Files on the device"));
 	m_images->setSpacing(3);
 	layout->addWidget(m_images, 1);
 
@@ -42,23 +40,13 @@ MediaDialog::MediaDialog(Device *device, QWidget *parent) : QDialog(parent), m_d
 	m_store->setObjectName(QStringLiteral("mediaStore"));
 	layout->addWidget(m_store);
 
-	auto *kind = new QHBoxLayout;
-	m_asCd = new QRadioButton(tr("As a CD"), this);
-	m_asCd->setObjectName(QStringLiteral("mediaAsCd"));
-	m_asFlash = new QRadioButton(tr("As a flash drive"), this);
-	m_asFlash->setObjectName(QStringLiteral("mediaAsFlash"));
-	m_writable = new QCheckBox(tr("The machine may write to it"), this);
-	m_writable->setObjectName(QStringLiteral("mediaWritable"));
-	kind->addWidget(m_asCd);
-	kind->addWidget(m_asFlash);
-	kind->addWidget(m_writable);
-	kind->addStretch(1);
-	layout->addLayout(kind);
-
 	auto *actions = new QHBoxLayout;
-	m_insert = new QPushButton(tr("Connect to the Machine"), this);
+	m_insert = new QPushButton(tr("Mount Image as CD"), this);
 	m_insert->setObjectName(QStringLiteral("mediaInsert"));
-	m_insert->setProperty("role", "primary");
+	m_insert->setToolTip(tr("The machine gets the selected image as a CD."));
+	m_share = new QPushButton(tr("Share Files as USB Drive"), this);
+	m_share->setObjectName(QStringLiteral("mediaShare"));
+	m_share->setToolTip(tr("The machine gets all the files here as a USB flash drive, and may change them."));
 	m_eject = new QPushButton(tr("Disconnect"), this);
 	m_eject->setObjectName(QStringLiteral("mediaEject"));
 	m_upload = new QPushButton(tr("Upload..."), this);
@@ -67,6 +55,7 @@ MediaDialog::MediaDialog(Device *device, QWidget *parent) : QDialog(parent), m_d
 	m_remove->setObjectName(QStringLiteral("mediaRemove"));
 	m_remove->setProperty("role", "danger");
 	actions->addWidget(m_insert);
+	actions->addWidget(m_share);
 	actions->addWidget(m_eject);
 	actions->addStretch(1);
 	actions->addWidget(m_upload);
@@ -86,12 +75,12 @@ MediaDialog::MediaDialog(Device *device, QWidget *parent) : QDialog(parent), m_d
 	connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
 
 	connect(m_insert, &QPushButton::clicked, this, &MediaDialog::insert);
+	connect(m_share, &QPushButton::clicked, this, [this] { if (m_device) m_device->shareMediaStore(); });
 	connect(m_eject, &QPushButton::clicked, this, [this] { if (m_device) m_device->ejectMedia(); });
 	connect(m_upload, &QPushButton::clicked, this, &MediaDialog::upload);
 	connect(m_remove, &QPushButton::clicked, this, &MediaDialog::remove);
 	connect(m_cancelUpload, &QPushButton::clicked, this, [this] { if (m_device) m_device->cancelMediaUpload(); });
 	connect(m_images, &QListWidget::currentItemChanged, this, &MediaDialog::showState);
-	connect(m_asCd, &QRadioButton::toggled, this, &MediaDialog::showState);
 
 	connect(device, &Device::mediaChanged, this, &MediaDialog::showState);
 	connect(device, &Device::mediaFailed, this, [this](const QString &message) { QMessageBox::warning(this, windowTitle(), message); });
@@ -106,10 +95,6 @@ MediaDialog::MediaDialog(Device *device, QWidget *parent) : QDialog(parent), m_d
 	});
 	again->start();
 
-	// The first state decides what the choices start with.
-	const MediaState media = device->mediaState();
-	(media.known && !media.cdrom ? m_asFlash : m_asCd)->setChecked(true);
-	m_writable->setChecked(media.writable);
 	showState();
 	device->refreshMedia();
 }
@@ -131,12 +116,13 @@ void MediaDialog::showState()
 		m_drive->setText(tr("Asking the device..."));
 	else if (!media.available)
 		m_drive->setText(tr("This device offers no virtual drive now."));
-	else if (media.image.isEmpty())
-		m_drive->setText(tr("The drive is empty."));
+	else if (media.shared)
+		m_drive->setText(tr("The machine has the device's files as a USB drive. They are listed again after Disconnect."));
+	else if (media.connected)
+		m_drive->setText(tr("The machine sees %1 as a CD.").arg(media.image));
 	else
-		m_drive->setText((media.connected ? tr("The machine sees %1 as %2.") : tr("%1 is chosen as %2, and not connected to the machine."))
-				.arg(media.image, media.cdrom ? tr("a CD") : media.writable ? tr("a writable flash drive") : tr("a read-only flash drive")));
-	m_store->setText(media.known ? tr("%1 free of %2 on the device").arg(locale.formattedDataSize(media.storeFree), locale.formattedDataSize(media.storeSize)) : QString());
+		m_drive->setText(tr("The machine sees no drive from this device."));
+	m_store->setText(media.known && !media.shared ? tr("%1 free of %2 on the device").arg(locale.formattedDataSize(media.storeFree), locale.formattedDataSize(media.storeSize)) : QString());
 
 	// The list, keeping the selection; rebuilt only when it differs, so it does not flicker.
 	QStringList rows;
@@ -159,10 +145,14 @@ void MediaDialog::showState()
 
 	const bool idle = media.known && media.available && !media.working && !media.busy;
 	const QString selected = selectedImage();
-	m_writable->setEnabled(m_asFlash->isChecked());
-	m_insert->setEnabled(idle && !selected.isEmpty());
-	m_eject->setEnabled(idle && media.connected);
-	m_upload->setEnabled(idle);
+	// Only what the device has; before it has told, neither.
+	m_insert->setVisible(media.canInsert);
+	m_share->setVisible(media.canShare);
+	m_insert->setEnabled(idle && !selected.isEmpty() && !(media.connected && selected == media.image));
+	m_share->setEnabled(idle && !media.shared);
+	m_eject->setEnabled(idle && (media.connected || media.shared));
+	// While the machine has the store, the device cannot touch it.
+	m_upload->setEnabled(idle && !media.shared);
 	// The image the machine sees cannot go.
 	m_remove->setEnabled(idle && !selected.isEmpty() && !(media.connected && selected == media.image));
 
@@ -179,12 +169,12 @@ void MediaDialog::showState()
 void MediaDialog::insert()
 {
 	if (m_device && !selectedImage().isEmpty())
-		m_device->insertMedia(selectedImage(), m_asCd->isChecked(), m_asFlash->isChecked() && m_writable->isChecked());
+		m_device->insertMedia(selectedImage());
 }
 
 void MediaDialog::upload()
 {
-	const QString file = QFileDialog::getOpenFileName(this, tr("Upload an Image"), {}, tr("Disk images (*.iso *.img);;All files (*)"));
+	const QString file = QFileDialog::getOpenFileName(this, tr("Upload a File"), {}, tr("All files (*);;Disk images (*.iso *.img)"));
 	if (file.isEmpty() || !m_device)
 		return;
 	m_device->uploadMedia(file);

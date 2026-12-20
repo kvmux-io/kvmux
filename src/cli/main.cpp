@@ -13,7 +13,8 @@
 //   kvmux-cli paste "some text" --device desk            type text
 //   kvmux-cli media --device desk                        virtual media: the drive and the image store
 //   kvmux-cli media upload boot.iso --device desk        (give --timeout for a large file)
-//   kvmux-cli media insert boot.iso cdrom --device desk  connect it as a CD; without cdrom, a flash drive
+//   kvmux-cli media insert boot.iso --device desk        the machine gets it as a CD
+//   kvmux-cli media share --device desk                  the machine gets the whole store as a flash drive
 //   kvmux-cli media eject --device desk
 //   kvmux-cli media remove boot.iso --device desk
 //   kvmux-cli latency --device desk                      time mouse moves until they show in the picture
@@ -87,7 +88,7 @@ int main(int argc, char *argv[])
 	parser.setApplicationDescription(QStringLiteral("kvmux without windows."));
 	parser.addHelpOption();
 	parser.addPositionalArgument(QStringLiteral("command"),
-		QStringLiteral("devices | add | remove NAME | ports | media [insert NAME [cdrom] [rw] | eject | upload FILE | remove NAME] | snapshot | move X Y | click X Y | tap USAGE... | paste TEXT | latency | mcp | serve"));
+		QStringLiteral("devices | add | remove NAME | ports | media [insert NAME | share | eject | upload FILE | remove NAME] | snapshot | move X Y | click X Y | tap USAGE... | paste TEXT | latency | mcp | serve"));
 	addDeviceOptions(parser);
 	parser.addOptions({
 		{QStringLiteral("device"), QStringLiteral("A saved device, by name."), QStringLiteral("name")},
@@ -293,8 +294,16 @@ int main(int argc, char *argv[])
 		const QString action = arguments.value(1);
 		if (!mediaAsked) {
 			mediaAsked = true;
-			if (action == QLatin1String("insert") && arguments.size() >= 3)
-				device->insertMedia(arguments.at(2), arguments.mid(3).contains(QLatin1String("cdrom")), arguments.mid(3).contains(QLatin1String("rw")));
+			if ((action == QLatin1String("insert") && !media.canInsert) || (action == QLatin1String("share") && !media.canShare)) {
+				err << "This device cannot do that. It offers: " << (media.canInsert ? "insert (an image as a CD) " : "")
+					<< (media.canShare ? "share (the store as a flash drive)" : "") << Qt::endl;
+				QCoreApplication::exit(1);
+				return;
+			}
+			if (action == QLatin1String("insert") && arguments.size() == 3)
+				device->insertMedia(arguments.at(2));
+			else if (action == QLatin1String("share"))
+				device->shareMediaStore();
 			else if (action == QLatin1String("eject"))
 				device->ejectMedia();
 			else if (action == QLatin1String("upload") && arguments.size() == 3)
@@ -302,7 +311,7 @@ int main(int argc, char *argv[])
 			else if (action == QLatin1String("remove") && arguments.size() == 3)
 				device->removeMedia(arguments.at(2));
 			else if (!action.isEmpty()) {
-				err << "media: insert NAME [cdrom] [rw] | eject | upload FILE | remove NAME" << Qt::endl;
+				err << "media: insert NAME | share | eject | upload FILE | remove NAME" << Qt::endl;
 				QCoreApplication::exit(2);
 				return;
 			}
@@ -318,9 +327,16 @@ int main(int argc, char *argv[])
 			err << Qt::endl; // after the progress line
 		if (!media.available)
 			out << "The device has no virtual drive now" << Qt::endl;
-		out << "Drive: " << (media.image.isEmpty() ? QStringLiteral("empty") : media.image) << ", " << (media.cdrom ? "CD" : "flash drive")
-			<< (media.writable ? ", writable" : ", read-only") << ", " << (media.connected ? "connected" : "not connected") << Qt::endl;
-		out << "Store: " << media.storeFree / 1000000 << " MB free of " << media.storeSize / 1000000 << " MB" << Qt::endl;
+		out << "Offers: " << (media.canInsert ? "an image as a CD" : "") << (media.canInsert && media.canShare ? ", " : "")
+			<< (media.canShare ? "the store as a flash drive" : "") << Qt::endl;
+		out << "The machine sees: " << (media.shared ? QStringLiteral("the store as a flash drive")
+			: media.connected ? media.image + QStringLiteral(" as a CD") : QStringLiteral("nothing")) << Qt::endl;
+		if (media.canInsert && !media.connected && !media.image.isEmpty())
+			out << "Chosen for the CD: " << media.image << Qt::endl;
+		if (media.shared)
+			out << "Store: with the machine, so its files are not listed" << Qt::endl;
+		else
+			out << "Store: " << media.storeFree / 1000000 << " MB free of " << media.storeSize / 1000000 << " MB" << Qt::endl;
 		for (const MediaImage &image : media.images)
 			out << "  " << image.name << "  " << image.size << " bytes" << (image.complete ? "" : "  (incomplete)") << Qt::endl;
 		QCoreApplication::exit(0);

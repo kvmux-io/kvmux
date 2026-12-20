@@ -63,10 +63,11 @@ public:
 	// mediaState().working is set.
 	virtual MediaState mediaState() const;
 	virtual void refreshMedia();
-	// Puts an image from the device's store into the drive and connects the drive to the
-	// machine, as a CD drive or as a flash drive (writable only then).
-	virtual void insertMedia(const QString &image, bool cdrom, bool writable);
-	virtual void ejectMedia(); // disconnects the drive; the image stays chosen
+	// Shows an image from the device's store to the machine as a CD (mediaState().canInsert).
+	virtual void insertMedia(const QString &image);
+	// Shows the whole store to the machine as a flash drive (mediaState().canShare).
+	virtual void shareMediaStore();
+	virtual void ejectMedia(); // takes away what the machine sees; the image stays chosen
 	virtual void uploadMedia(const QString &localFile); // into the store, under the file's name
 	virtual void cancelMediaUpload();
 	virtual void removeMedia(const QString &image); // deletes it from the store

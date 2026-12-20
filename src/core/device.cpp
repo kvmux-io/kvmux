@@ -23,7 +23,8 @@ void Device::selectPort(const QString &) {}
 void Device::setClipboardText(const QString &) {}
 MediaState Device::mediaState() const { return {}; }
 void Device::refreshMedia() {}
-void Device::insertMedia(const QString &, bool, bool) {}
+void Device::insertMedia(const QString &) {}
+void Device::shareMediaStore() {}
 void Device::ejectMedia() {}
 void Device::uploadMedia(const QString &) {}
 void Device::cancelMediaUpload() {}

@@ -340,6 +340,26 @@ void GlkvmDevice::refreshMedia()
 {
 	if (state() != State::Connected)
 		return;
+	// The state does not tell which of the two ways a model has; the model does. Asked once.
+	if (m_platform.isEmpty()) {
+		QUrl url = apiUrl(QStringLiteral("/api/info"));
+		url.setQuery(QStringLiteral("fields=system"));
+		QNetworkRequest request(url);
+		request.setRawHeader("Cookie", "auth_token=" + m_token);
+		request.setTransferTimeout(10000);
+		QNetworkReply *reply = m_network->get(request);
+		allowSelfSigned(reply);
+		connect(reply, &QNetworkReply::finished, this, [this, reply] {
+			reply->deleteLater();
+			m_platform = QJsonDocument::fromJson(reply->readAll()).object().value(QLatin1String("result")).toObject()
+				.value(QLatin1String("system")).toObject().value(QLatin1String("platform")).toObject()
+				.value(QLatin1String("base")).toString();
+			if (m_platform.isEmpty())
+				m_platform = QStringLiteral("?");
+			refreshMedia();
+		});
+		return;
+	}
 	QNetworkRequest request(mediaUrl({}));
 	request.setRawHeader("Cookie", "auth_token=" + m_token);
 	request.setTransferTimeout(10000);
@@ -357,16 +377,22 @@ void GlkvmDevice::refreshMedia()
 		m_msd.known = true;
 		m_msd.available = result.value(QLatin1String("enabled")).toBool() && result.value(QLatin1String("online")).toBool();
 		m_msd.busy = result.value(QLatin1String("busy")).toBool();
+		// The Comet Q takes an image without complaint and shows the machine nothing: its USB
+		// side has the flash drive only. Every other model gets both ways.
+		m_msd.canInsert = !m_platform.contains(QLatin1String("GL-RMQ1"));
+		m_msd.canShare = result.contains(QLatin1String("drive_partition"));
 		m_msd.connected = drive.value(QLatin1String("connected")).toBool();
 		m_msd.image = drive.value(QLatin1String("image")).toObject().value(QLatin1String("name")).toString();
-		m_msd.cdrom = drive.value(QLatin1String("cdrom")).toBool();
-		m_msd.writable = drive.value(QLatin1String("rw")).toBool();
+		m_msd.shared = result.value(QLatin1String("drive_partition")).toObject().value(QLatin1String("connected")).toBool();
 		m_msd.images.clear();
 		const QJsonObject images = storage.value(QLatin1String("images")).toObject();
 		for (auto it = images.begin(); it != images.end(); ++it) {
 			const QJsonObject image = it.value().toObject();
 			m_msd.images.append({it.key(), qint64(image.value(QLatin1String("size")).toDouble()), image.value(QLatin1String("complete")).toBool(true)});
 		}
+		// With the machine, the store is out of the device's reach; its list lags behind.
+		if (m_msd.shared)
+			m_msd.images.clear();
 		// One store, or several parts of it: the first is where images go.
 		const QJsonObject parts = storage.value(QLatin1String("parts")).toObject();
 		const QJsonObject part = parts.isEmpty() ? storage : parts.begin().value().toObject();
@@ -376,7 +402,7 @@ void GlkvmDevice::refreshMedia()
 	});
 }
 
-QNetworkReply *GlkvmDevice::mediaCall(const QUrl &url, QIODevice *body, std::function<void()> then)
+QNetworkReply *GlkvmDevice::mediaCall(const QUrl &url, QIODevice *body, std::function<void()> then, bool get)
 {
 	QNetworkRequest request(url);
 	request.setRawHeader("Cookie", "auth_token=" + m_token);
@@ -386,7 +412,7 @@ QNetworkReply *GlkvmDevice::mediaCall(const QUrl &url, QIODevice *body, std::fun
 		reply = m_network->post(request, body); // as long as it takes
 	} else {
 		request.setTransferTimeout(30000);
-		reply = m_network->post(request, QByteArray());
+		reply = get ? m_network->get(request) : m_network->post(request, QByteArray());
 	}
 	allowSelfSigned(reply);
 	connect(reply, &QNetworkReply::finished, this, [this, reply, then = std::move(then)] {
@@ -416,25 +442,51 @@ void GlkvmDevice::mediaDone()
 	QTimer::singleShot(1500, this, &GlkvmDevice::refreshMedia);
 }
 
-void GlkvmDevice::insertMedia(const QString &image, bool cdrom, bool writable)
+void GlkvmDevice::mediaDisconnect(std::function<void()> then)
 {
-	if (state() != State::Connected || m_msd.working)
+	if (m_msd.shared) {
+		// The device takes a moment to have its store back; an image is not found before that.
+		mediaCall(mediaUrl(QStringLiteral("/partition_disconnect")), nullptr, [this, then = std::move(then)] {
+			m_msd.shared = false;
+			QTimer::singleShot(2500, this, [this, then] { mediaDisconnect(then); });
+		}, true);
+	} else if (m_msd.connected) {
+		mediaCall(mediaUrl(QStringLiteral("/set_connected"), {{QStringLiteral("connected"), QStringLiteral("0")}}), nullptr, [this, then = std::move(then)] {
+			m_msd.connected = false;
+			then();
+		});
+	} else {
+		then();
+	}
+}
+
+void GlkvmDevice::insertMedia(const QString &image)
+{
+	if (state() != State::Connected || m_msd.working || !m_msd.canInsert)
 		return;
 	m_msd.working = true;
 	emit mediaChanged();
-	const auto choose = [this, image, cdrom, writable] {
+	// kvmd changes the drive only while the machine does not see it.
+	mediaDisconnect([this, image] {
 		const QUrl params = mediaUrl(QStringLiteral("/set_params"), {{QStringLiteral("image"), image},
-			{QStringLiteral("cdrom"), cdrom ? QStringLiteral("1") : QStringLiteral("0")},
-			{QStringLiteral("rw"), writable && !cdrom ? QStringLiteral("1") : QStringLiteral("0")}});
+			{QStringLiteral("cdrom"), QStringLiteral("1")}, {QStringLiteral("rw"), QStringLiteral("0")}});
 		mediaCall(params, nullptr, [this] {
 			mediaCall(mediaUrl(QStringLiteral("/set_connected"), {{QStringLiteral("connected"), QStringLiteral("1")}}), nullptr, [this] { mediaDone(); });
 		});
-	};
-	// kvmd changes the drive only while the machine does not see it.
-	if (m_msd.connected)
-		mediaCall(mediaUrl(QStringLiteral("/set_connected"), {{QStringLiteral("connected"), QStringLiteral("0")}}), nullptr, choose);
-	else
-		choose();
+	});
+}
+
+void GlkvmDevice::shareMediaStore()
+{
+	if (state() != State::Connected || m_msd.working || !m_msd.canShare || m_msd.shared)
+		return;
+	m_msd.working = true;
+	emit mediaChanged();
+	mediaDisconnect([this] {
+		// The store by the name every model gives it.
+		mediaCall(mediaUrl(QStringLiteral("/partition_connect"), {{QStringLiteral("path"), QStringLiteral("/dev/block/by-name/media")}}),
+			nullptr, [this] { mediaDone(); }, true);
+	});
 }
 
 void GlkvmDevice::ejectMedia()
@@ -443,7 +495,7 @@ void GlkvmDevice::ejectMedia()
 		return;
 	m_msd.working = true;
 	emit mediaChanged();
-	mediaCall(mediaUrl(QStringLiteral("/set_connected"), {{QStringLiteral("connected"), QStringLiteral("0")}}), nullptr, [this] { mediaDone(); });
+	mediaDisconnect([this] { mediaDone(); });
 }
 
 void GlkvmDevice::uploadMedia(const QString &localFile)

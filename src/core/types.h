@@ -60,8 +60,9 @@ struct PortInfo {
 	bool available = true; // false: it cannot be opened now (a guest that is stopped)
 };
 
-// Virtual media: the device plays a USB drive (a CD or a flash drive) for the machine behind
-// it, from an image file in the device's own store.
+// Virtual media: the device plays a USB drive for the machine behind it, in one of two ways.
+// It shows one image file from its own store as a CD, or it shows the whole store as a USB
+// flash drive that the machine reads and writes. A device offers one of them or both.
 struct MediaImage {
 	QString name;
 	qint64 size = 0;
@@ -73,10 +74,12 @@ struct MediaState {
 	bool available = false; // it has a drive to offer
 	bool busy = false;      // the device works on its store
 	bool working = false;   // a change asked through this Device is on its way
-	bool connected = false; // the machine sees the drive
-	QString image;          // the image in the drive; empty: none
-	bool cdrom = false;     // the drive is a CD drive, otherwise a flash drive
-	bool writable = false;  // the machine may write to a flash drive
+	bool canInsert = false; // it can show an image as a CD
+	bool canShare = false;  // it can show its store as a flash drive
+	bool connected = false; // the machine sees the image as a CD
+	QString image;          // the image chosen for the CD; empty: none
+	bool shared = false;    // the machine sees the store as a flash drive; the device cannot
+	                        // read the store meanwhile, so images is empty
 	QList<MediaImage> images;
 	qint64 storeSize = 0;
 	qint64 storeFree = 0;

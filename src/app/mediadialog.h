@@ -3,18 +3,17 @@
 #include <QDialog>
 #include <QPointer>
 
-class QCheckBox;
 class QLabel;
 class QListWidget;
 class QProgressBar;
 class QPushButton;
-class QRadioButton;
 namespace kvmux {
 class Device;
 }
 
-// Virtual media of one device (Capability::VirtualMedia): the images in the device's store,
-// and the drive that shows one of them to the machine as a CD or a flash drive.
+// Virtual media of one device (Capability::VirtualMedia): the files in the device's store, and
+// the two ways the machine gets them, of which the dialog shows those the device has: one
+// image as a CD, or the whole store as a flash drive.
 class MediaDialog : public QDialog {
 	Q_OBJECT
 public:
@@ -31,10 +30,8 @@ private:
 	QLabel *m_drive = nullptr;
 	QLabel *m_store = nullptr;
 	QListWidget *m_images = nullptr;
-	QRadioButton *m_asCd = nullptr;
-	QRadioButton *m_asFlash = nullptr;
-	QCheckBox *m_writable = nullptr;
 	QPushButton *m_insert = nullptr;
+	QPushButton *m_share = nullptr;
 	QPushButton *m_eject = nullptr;
 	QPushButton *m_upload = nullptr;
 	QPushButton *m_remove = nullptr;
