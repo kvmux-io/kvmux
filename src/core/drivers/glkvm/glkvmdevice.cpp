@@ -129,12 +129,20 @@ void GlkvmDevice::onLoginFinished(QNetworkReply *reply)
 	if (state() != State::Connecting)
 		return; // closed meanwhile
 	const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
-	if (status == 403) {
+	if (status == 400 || status == 401 || status == 403) { // 400: an empty password
 		fail(tr("Wrong user name or password"));
 		return;
 	}
 	if (reply->error() != QNetworkReply::NoError) {
-		fail(m_certificateRejected ? tr("The device's certificate is not trusted") : tr("Login failed: %1").arg(reply->errorString()));
+		// On macOS "unreachable" for a device that is up means the person has not allowed kvmux
+		// on the local network (System Settings > Privacy & Security > Local Network).
+		QString message = m_certificateRejected ? tr("The device's certificate is not trusted") : tr("Login failed: %1").arg(reply->errorString());
+#ifdef Q_OS_MACOS
+		if (reply->error() == QNetworkReply::HostNotFoundError || reply->error() == QNetworkReply::UnknownNetworkError
+			|| reply->error() == QNetworkReply::ConnectionRefusedError)
+			message += tr(". If the device is on, allow kvmux under System Settings > Privacy & Security > Local Network");
+#endif
+		fail(message);
 		return;
 	}
 	const QJsonObject result = QJsonDocument::fromJson(reply->readAll()).object().value(QLatin1String("result")).toObject();
