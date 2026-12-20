@@ -259,13 +259,13 @@ void MainWindow::storePassword(const QString &deviceId, const QString &deviceNam
 	});
 	slow->start(1500);
 	m_secrets.write(deviceId, password, [this, slow, deviceName](const QString &error) {
-		slow->deleteLater();
+		delete slow; // not later: the warning below waits in a loop of its own, where the timer would still fire
 		statusBar()->showMessage(m_store.path());
 		if (error.isEmpty())
 			return;
 		QString message = tr("%1 is saved, but its password could not be stored: %2").arg(deviceName, error);
 #if defined(Q_OS_LINUX)
-		message += QLatin1Char('\n') + tr("kvmux keeps passwords in the desktop's keyring (GNOME Keyring, KWallet or another secret service), and never in its own files. Without one it cannot keep the password.");
+		message += QLatin1String("\n\n") + tr("kvmux keeps passwords in the desktop's keyring (GNOME Keyring, KWallet or another secret service), and never in its own files. Without one it cannot keep the password.");
 #endif
 		QMessageBox::warning(this, windowTitle(), message);
 	});

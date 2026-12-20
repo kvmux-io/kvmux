@@ -6,6 +6,7 @@
 #include <QDialog>
 
 class QLabel;
+class QLineEdit;
 class QListWidget;
 class QPushButton;
 namespace kvmux {
@@ -33,12 +34,15 @@ public:
 private:
 	void showState();
 	void showPorts();
+	void applyFilter();
 	void askAboutCertificate(const QByteArray &sha256, const QString &details);
 
 	kvmux::Device *m_device = nullptr;
 	QLabel *m_status = nullptr;
+	QLineEdit *m_filter = nullptr;
 	QListWidget *m_list = nullptr;
 	QPushButton *m_ok = nullptr;
+	QPushButton *m_refresh = nullptr;
 	QString m_portId;
 	QString m_portName;
 	QByteArray m_trusted;
