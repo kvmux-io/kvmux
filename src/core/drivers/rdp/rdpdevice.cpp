@@ -1,0 +1,629 @@
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+
+#include "core/drivers/rdp/rdpdevice.h"
+
+#include "core/keymap.h"
+#include "core/tlstrust.h"
+
+#include <QCryptographicHash>
+#include <QElapsedTimer>
+#include <QImage>
+#include <QLocale>
+#include <QLoggingCategory>
+#include <QSslCertificate>
+
+#include <atomic>
+#include <deque>
+#include <mutex>
+#include <thread>
+
+#include <freerdp/client.h>
+#include <freerdp/client/cmdline.h>
+#include <freerdp/freerdp.h>
+#include <freerdp/codec/color.h>
+#include <freerdp/gdi/gdi.h>
+#include <freerdp/graphics.h>
+#include <freerdp/input.h>
+#include <freerdp/scancode.h>
+#include <winpr/synch.h>
+#include <winpr/wlog.h>
+
+Q_LOGGING_CATEGORY(lcRdp, "kvmux.rdp")
+
+namespace kvmux {
+
+namespace {
+
+// At most this often a picture goes to the device's thread, in milliseconds.
+constexpr int kFrameInterval = 15;
+
+struct RdpContext {
+	rdpClientContext common; // must be first: FreeRDP allocates and uses it
+	RdpLink *link;
+};
+
+// FreeRDP writes its log to the standard output, which belongs to the program (the MCP bridge
+// speaks its protocol there): move it to the error output. And it reports there what this driver
+// reports itself, as errors, so it is off unless WLOG_LEVEL asks for it.
+void quietFreeRdpLog()
+{
+	static std::once_flag once;
+	std::call_once(once, [] {
+		wLog *root = WLog_GetRoot();
+		if (!root)
+			return;
+		if (qEnvironmentVariableIsEmpty("WLOG_LEVEL"))
+			WLog_SetLogLevel(root, WLOG_OFF);
+		static char stream[] = "stderr";
+		if (wLogAppender *appender = WLog_GetLogAppender(root))
+			WLog_ConfigureAppender(appender, "outputstream", stream);
+	});
+}
+
+} // namespace
+
+// What the device and its FreeRDP thread share. The thread keeps it alive until it has ended,
+// which can be after the device closed or is gone.
+struct RdpLink : std::enable_shared_from_this<RdpLink> {
+	struct Input {
+		enum Kind { Key, Unicode, Move, Button, ExtendedButton } kind;
+		quint16 flags = 0;
+		quint16 code = 0;
+		bool down = false, extended = false;
+		double x = 0, y = 0;
+	};
+
+	RdpLink() : wake(CreateEvent(nullptr, TRUE, FALSE, nullptr)), done(CreateEvent(nullptr, TRUE, FALSE, nullptr)) {}
+	~RdpLink()
+	{
+		CloseHandle(wake);
+		CloseHandle(done);
+	}
+
+	DeviceConfig config;
+	HANDLE wake, done;
+	std::mutex mutex;              // for the three below
+	RdpDevice *device = nullptr;   // null once the device closed; written on the device's thread
+	std::deque<Input> inputs;
+	rdpContext *context = nullptr; // while the thread has one
+	std::atomic<bool> stop{false};
+	std::atomic<bool> videoWanted{false};
+	std::atomic<bool> framePending{false}; // a picture is on its way to the device's thread
+	std::atomic<bool> refresh{false};      // the device wants the picture as it is now
+
+	// The thread's own.
+	bool certificateRefused = false;
+	bool painted = false; // the server drew something: before that, the buffer is empty
+	bool dirty = false;
+	QElapsedTimer sinceFrame;
+	quint16 mouseX = 0, mouseY = 0;
+
+	static RdpLink *of(rdpContext *context) { return reinterpret_cast<RdpContext *>(context)->link; }
+
+	// Runs f(device) on the device's thread, unless the device closed meanwhile.
+	template <typename F> void post(F f)
+	{
+		std::lock_guard lock(mutex);
+		if (!device)
+			return;
+		QMetaObject::invokeMethod(device, [self = shared_from_this(), f = std::move(f)] {
+			if (self->device)
+				f(self->device);
+		}, Qt::QueuedConnection);
+	}
+
+	void push(const Input &input)
+	{
+		{
+			std::lock_guard lock(mutex);
+			inputs.push_back(input);
+		}
+		SetEvent(wake);
+	}
+
+	void fail(const QString &message)
+	{
+		post([message](RdpDevice *device) {
+			qCWarning(lcRdp).noquote() << device->config().name << message;
+			device->drop();
+			device->setState(Device::State::Failed, message);
+		});
+	}
+
+	void run();
+	bool configure(rdpSettings *settings);
+	QString connectError(rdpContext *context) const;
+	void applyInputs(rdpContext *context);
+	void sendFrame(rdpContext *context);
+
+	static BOOL clientNew(freerdp *instance, rdpContext *context);
+	static BOOL preConnect(freerdp *instance);
+	static BOOL postConnect(freerdp *instance);
+	static void postDisconnect(freerdp *instance);
+	static BOOL beginPaint(rdpContext *context);
+	static BOOL endPaint(rdpContext *context);
+	static BOOL desktopResize(rdpContext *context);
+	static DWORD verifyCertificate(freerdp *instance, const char *host, UINT16 port, const char *commonName,
+		const char *subject, const char *issuer, const char *fingerprint, DWORD flags);
+	static DWORD verifyChangedCertificate(freerdp *instance, const char *host, UINT16 port, const char *commonName,
+		const char *subject, const char *issuer, const char *fingerprint, const char *oldSubject,
+		const char *oldIssuer, const char *oldFingerprint, DWORD flags);
+};
+
+BOOL RdpLink::clientNew(freerdp *instance, rdpContext *)
+{
+	instance->PreConnect = preConnect;
+	instance->PostConnect = postConnect;
+	instance->PostDisconnect = postDisconnect;
+	instance->VerifyCertificateEx = verifyCertificate;
+	instance->VerifyChangedCertificateEx = verifyChangedCertificate;
+	instance->LoadChannels = freerdp_client_load_channels;
+	return TRUE;
+}
+
+BOOL RdpLink::preConnect(freerdp *instance)
+{
+	// FreeRDP's own handlers set up the channels it knows, among them the graphics pipeline,
+	// which draws into the same buffer.
+	PubSub_SubscribeChannelConnected(instance->context->pubSub, freerdp_client_OnChannelConnectedEventHandler);
+	PubSub_SubscribeChannelDisconnected(instance->context->pubSub, freerdp_client_OnChannelDisconnectedEventHandler);
+	return TRUE;
+}
+
+BOOL RdpLink::postConnect(freerdp *instance)
+{
+	if (!gdi_init(instance, PIXEL_FORMAT_BGRX32))
+		return FALSE;
+	rdpUpdate *update = instance->context->update;
+	update->BeginPaint = beginPaint;
+	update->EndPaint = endPaint;
+	update->DesktopResize = desktopResize;
+
+	// The mouse pointer is not in the picture: the server sends its shape, which goes on to the
+	// front end. Nothing is kept per pointer here; a shape is decoded each time it is set.
+	rdpPointer pointer = {};
+	pointer.size = sizeof(rdpPointer);
+	pointer.New = [](rdpContext *, rdpPointer *) -> BOOL { return TRUE; };
+	pointer.Free = [](rdpContext *, rdpPointer *) {};
+	pointer.Set = [](rdpContext *context, rdpPointer *shown) -> BOOL {
+		QImage shape(int(shown->width), int(shown->height), QImage::Format_ARGB32);
+		if (shape.isNull()
+			|| !freerdp_image_copy_from_pointer_data(shape.bits(), PIXEL_FORMAT_BGRA32, UINT32(shape.bytesPerLine()), 0, 0,
+				shown->width, shown->height, shown->xorMaskData, shown->lengthXorMask, shown->andMaskData,
+				shown->lengthAndMask, shown->xorBpp, &context->gdi->palette))
+			return FALSE;
+		of(context)->post([shape, hotSpot = QPoint(int(shown->xPos), int(shown->yPos))](RdpDevice *device) {
+			emit device->pointerShapeChanged(shape, hotSpot);
+		});
+		return TRUE;
+	};
+	pointer.SetNull = [](rdpContext *context) -> BOOL {
+		QImage none(1, 1, QImage::Format_ARGB32);
+		none.fill(Qt::transparent);
+		of(context)->post([none](RdpDevice *device) { emit device->pointerShapeChanged(none, QPoint()); });
+		return TRUE;
+	};
+	pointer.SetDefault = [](rdpContext *context) -> BOOL {
+		of(context)->post([](RdpDevice *device) { emit device->pointerShapeChanged(QImage(), QPoint()); });
+		return TRUE;
+	};
+	pointer.SetPosition = [](rdpContext *, UINT32, UINT32) -> BOOL { return TRUE; };
+	graphics_register_pointer(instance->context->graphics, &pointer);
+	of(instance->context)->post([](RdpDevice *device) { device->setState(Device::State::Connected); });
+	return TRUE;
+}
+
+void RdpLink::postDisconnect(freerdp *instance)
+{
+	PubSub_UnsubscribeChannelConnected(instance->context->pubSub, freerdp_client_OnChannelConnectedEventHandler);
+	PubSub_UnsubscribeChannelDisconnected(instance->context->pubSub, freerdp_client_OnChannelDisconnectedEventHandler);
+	gdi_free(instance);
+}
+
+BOOL RdpLink::beginPaint(rdpContext *context)
+{
+	context->gdi->primary->hdc->hwnd->invalid->null = TRUE;
+	return TRUE;
+}
+
+BOOL RdpLink::endPaint(rdpContext *context)
+{
+	if (!context->gdi->primary->hdc->hwnd->invalid->null)
+		of(context)->dirty = of(context)->painted = true;
+	return TRUE;
+}
+
+BOOL RdpLink::desktopResize(rdpContext *context)
+{
+	const rdpSettings *settings = context->settings;
+	return gdi_resize(context->gdi, freerdp_settings_get_uint32(settings, FreeRDP_DesktopWidth),
+		freerdp_settings_get_uint32(settings, FreeRDP_DesktopHeight));
+}
+
+// FreeRDP asks here about a certificate that does not verify. Only the one this device is
+// trusted with passes, and for this connection only: FreeRDP's own list of known machines is
+// not written. A refusal goes to the device, which lets a front end ask the person.
+DWORD RdpLink::verifyCertificate(freerdp *instance, const char *, UINT16, const char *commonName, const char *,
+	const char *issuer, const char *fingerprint, DWORD flags)
+{
+	RdpLink *link = of(instance->context);
+	QByteArray sha256;
+	QStringList lines;
+	lines << QStringLiteral("Issued to: %1").arg(QString::fromUtf8(commonName));
+	if (flags & VERIFY_CERT_FLAG_FP_IS_PEM) {
+		const QList<QSslCertificate> certificates = QSslCertificate::fromData(QByteArray(fingerprint), QSsl::Pem);
+		if (!certificates.isEmpty()) {
+			const QSslCertificate &shown = certificates.first();
+			sha256 = shown.digest(QCryptographicHash::Sha256);
+			lines << QStringLiteral("Issued by: %1").arg(shown.issuerInfo(QSslCertificate::CommonName).join(QStringLiteral(", ")));
+			lines << QStringLiteral("Valid until: %1").arg(QLocale().toString(shown.expiryDate().toLocalTime(), QLocale::ShortFormat));
+		}
+	} else {
+		sha256 = QByteArray::fromHex(QByteArray(fingerprint).replace(':', ""));
+		lines << QStringLiteral("Issued by: %1").arg(QString::fromUtf8(issuer));
+	}
+	if (!sha256.isEmpty() && sha256 == link->config.tlsFingerprint)
+		return 2; // accepted, for this connection
+
+	lines << QStringLiteral("SHA-256: %1").arg(formatFingerprint(sha256));
+	QStringList problems;
+	if (flags & VERIFY_CERT_FLAG_CHANGED)
+		problems << QStringLiteral("The certificate is not the one seen before");
+	if (flags & VERIFY_CERT_FLAG_MISMATCH)
+		problems << QStringLiteral("The certificate is for another name");
+	if (problems.isEmpty())
+		problems << QStringLiteral("The certificate does not verify (self-signed, or from an unknown issuer)");
+	lines << QStringLiteral("Problem: %1").arg(problems.join(QStringLiteral("; ")));
+
+	link->certificateRefused = true;
+	link->post([sha256, details = lines.join(QLatin1Char('\n'))](RdpDevice *device) {
+		emit device->certificateRejected(sha256, details);
+	});
+	return 0;
+}
+
+DWORD RdpLink::verifyChangedCertificate(freerdp *instance, const char *host, UINT16 port, const char *commonName,
+	const char *subject, const char *issuer, const char *fingerprint, const char *, const char *, const char *, DWORD flags)
+{
+	return verifyCertificate(instance, host, port, commonName, subject, issuer, fingerprint, flags | VERIFY_CERT_FLAG_CHANGED);
+}
+
+bool RdpLink::configure(rdpSettings *settings)
+{
+	// "DOMAIN\user" is a domain account; anything else goes as it is ("user", "user@domain").
+	QString user = config.user, domain;
+	if (const qsizetype slash = user.indexOf(QLatin1Char('\\')); slash > 0) {
+		domain = user.left(slash);
+		user = user.mid(slash + 1);
+	}
+	bool sizeOk = false;
+	int width = config.extra.value(QStringLiteral("width")).toString().toInt(&sizeOk);
+	if (!sizeOk || width < 640 || width > 8192)
+		width = 1920;
+	int height = config.extra.value(QStringLiteral("height")).toString().toInt(&sizeOk);
+	if (!sizeOk || height < 480 || height > 8192)
+		height = 1080;
+
+	bool ok = freerdp_settings_set_string(settings, FreeRDP_ServerHostname, config.url.host().toUtf8().constData());
+	ok = ok && freerdp_settings_set_uint32(settings, FreeRDP_ServerPort, UINT32(config.url.port(3389)));
+	ok = ok && freerdp_settings_set_string(settings, FreeRDP_Username, user.toUtf8().constData());
+	ok = ok && freerdp_settings_set_string(settings, FreeRDP_Password, config.password.toUtf8().constData());
+	if (!domain.isEmpty())
+		ok = ok && freerdp_settings_set_string(settings, FreeRDP_Domain, domain.toUtf8().constData());
+	// The settings of a fast network: full colour, and the graphics pipeline with its codecs.
+	ok = ok && freerdp_set_connection_type(settings, CONNECTION_TYPE_LAN);
+	ok = ok && freerdp_settings_set_uint32(settings, FreeRDP_DesktopWidth, UINT32(width));
+	ok = ok && freerdp_settings_set_uint32(settings, FreeRDP_DesktopHeight, UINT32(height));
+	ok = ok && freerdp_settings_set_uint32(settings, FreeRDP_ColorDepth, 32);
+	ok = ok && freerdp_settings_set_bool(settings, FreeRDP_SoftwareGdi, TRUE);
+	ok = ok && freerdp_settings_set_bool(settings, FreeRDP_SupportGraphicsPipeline, TRUE);
+	ok = ok && freerdp_settings_set_bool(settings, FreeRDP_RedirectClipboard, FALSE);
+	ok = ok && freerdp_settings_set_bool(settings, FreeRDP_AudioPlayback, FALSE);
+	ok = ok && freerdp_settings_set_bool(settings, FreeRDP_CertificateCallbackPreferPEM, TRUE);
+	ok = ok && freerdp_settings_set_bool(settings, FreeRDP_IgnoreCertificate, config.verifyTls ? FALSE : TRUE);
+	return ok;
+}
+
+QString RdpLink::connectError(rdpContext *context) const
+{
+	if (certificateRefused)
+		return RdpDevice::tr("The computer's certificate is not trusted");
+	const UINT32 code = freerdp_get_last_error(context);
+	switch (code) {
+	case FREERDP_ERROR_CONNECT_LOGON_FAILURE:
+	case FREERDP_ERROR_CONNECT_WRONG_PASSWORD:
+	case FREERDP_ERROR_AUTHENTICATION_FAILED:
+	case FREERDP_ERROR_CONNECT_NO_OR_MISSING_CREDENTIALS:
+		return RdpDevice::tr("Wrong user name or password");
+	case FREERDP_ERROR_DNS_NAME_NOT_FOUND:
+	case FREERDP_ERROR_DNS_ERROR:
+		return RdpDevice::tr("The computer was not found");
+	case FREERDP_ERROR_CONNECT_FAILED:
+	case FREERDP_ERROR_CONNECT_TRANSPORT_FAILED:
+		return RdpDevice::tr("The computer does not answer; is Remote Desktop switched on there?");
+	case FREERDP_ERROR_SUCCESS:
+		return RdpDevice::tr("The connection failed");
+	default:
+		return QString::fromUtf8(freerdp_get_last_error_string(code));
+	}
+}
+
+void RdpLink::applyInputs(rdpContext *context)
+{
+	std::deque<Input> batch;
+	{
+		std::lock_guard lock(mutex);
+		batch.swap(inputs);
+	}
+	rdpInput *input = context->input;
+	const rdpGdi *gdi = context->gdi;
+	if (!input || !gdi)
+		return;
+	for (const Input &in : batch) {
+		switch (in.kind) {
+		case Input::Key:
+			freerdp_input_send_keyboard_event_ex(input, in.down, FALSE, MAKE_RDP_SCANCODE(in.code, in.extended));
+			break;
+		case Input::Unicode:
+			freerdp_input_send_unicode_keyboard_event(input, in.flags, in.code);
+			break;
+		case Input::Move:
+			mouseX = quint16(qBound(0, qRound(in.x * (gdi->width - 1)), gdi->width - 1));
+			mouseY = quint16(qBound(0, qRound(in.y * (gdi->height - 1)), gdi->height - 1));
+			freerdp_input_send_mouse_event(input, PTR_FLAGS_MOVE, mouseX, mouseY);
+			break;
+		case Input::Button:
+			freerdp_input_send_mouse_event(input, in.flags, mouseX, mouseY);
+			break;
+		case Input::ExtendedButton:
+			freerdp_input_send_extended_mouse_event(input, in.flags, mouseX, mouseY);
+			break;
+		}
+	}
+}
+
+void RdpLink::sendFrame(rdpContext *context)
+{
+	const rdpGdi *gdi = context->gdi;
+	if (!gdi || !gdi->primary_buffer || framePending.load())
+		return;
+	// A copy: FreeRDP goes on drawing into its buffer.
+	const QImage picture = QImage(gdi->primary_buffer, gdi->width, gdi->height, qsizetype(gdi->stride), QImage::Format_RGB32).copy();
+	dirty = false;
+	framePending = true;
+	sinceFrame.restart();
+	post([picture](RdpDevice *device) {
+		device->m_link->framePending = false;
+		if (device->m_videoWanted)
+			emit device->videoFrame(VideoFrame(picture));
+	});
+}
+
+void RdpLink::run()
+{
+	quietFreeRdpLog();
+
+	RDP_CLIENT_ENTRY_POINTS entry = {};
+	entry.Size = sizeof(entry);
+	entry.Version = RDP_CLIENT_INTERFACE_VERSION;
+	entry.ContextSize = sizeof(RdpContext);
+	entry.GlobalInit = []() -> BOOL { return TRUE; };
+	entry.GlobalUninit = [] {};
+	entry.ClientNew = clientNew;
+	entry.ClientFree = [](freerdp *, rdpContext *) {};
+	entry.ClientStart = [](rdpContext *) -> int { return 0; };
+	entry.ClientStop = [](rdpContext *) -> int { return 0; };
+
+	rdpContext *made = freerdp_client_context_new(&entry);
+	if (!made || !configure(made->settings)) {
+		fail(RdpDevice::tr("FreeRDP did not start"));
+		if (made)
+			freerdp_client_context_free(made);
+		SetEvent(done);
+		return;
+	}
+	reinterpret_cast<RdpContext *>(made)->link = this;
+	{
+		std::lock_guard lock(mutex);
+		context = made; // from here, the device can abort the connection
+	}
+
+	freerdp *instance = made->instance;
+	if (!stop && !freerdp_connect(instance)) {
+		if (!stop)
+			fail(connectError(made));
+	} else if (!stop) {
+		sinceFrame.start();
+		while (!stop && !freerdp_shall_disconnect_context(made)) {
+			HANDLE handles[MAXIMUM_WAIT_OBJECTS] = {wake};
+			const DWORD count = freerdp_get_event_handles(made, &handles[1], MAXIMUM_WAIT_OBJECTS - 1);
+			if (count == 0)
+				break;
+			DWORD wait = INFINITE;
+			if (dirty && videoWanted)
+				wait = DWORD(qMax<qint64>(1, kFrameInterval - sinceFrame.elapsed()));
+			if (WaitForMultipleObjects(count + 1, handles, FALSE, wait) == WAIT_FAILED)
+				break;
+			ResetEvent(wake);
+			if (stop)
+				break;
+			if (refresh.exchange(false) && painted)
+				dirty = true;
+			applyInputs(made);
+			if (!freerdp_check_event_handles(made))
+				break;
+			if (dirty && videoWanted && sinceFrame.elapsed() >= kFrameInterval)
+				sendFrame(made);
+		}
+		if (!stop) {
+			const UINT32 code = freerdp_get_last_error(made);
+			fail(code == FREERDP_ERROR_SUCCESS ? RdpDevice::tr("The computer ended the connection")
+			                                  : QString::fromUtf8(freerdp_get_last_error_string(code)));
+		}
+	}
+
+	{
+		std::lock_guard lock(mutex);
+		context = nullptr;
+	}
+	freerdp_disconnect(instance);
+	freerdp_client_context_free(made);
+	SetEvent(done);
+}
+
+RdpDevice::RdpDevice(const DeviceConfig &config, QObject *parent) : Device(config, parent) {}
+
+RdpDevice::~RdpDevice()
+{
+	// A moment for the thread to leave FreeRDP in order; it ends by itself if it takes longer.
+	const std::shared_ptr<RdpLink> link = m_link;
+	drop();
+	if (link)
+		WaitForSingleObject(link->done, 500);
+}
+
+Capabilities RdpDevice::capabilities() const
+{
+	return Capability::Video | Capability::Keyboard | Capability::MouseAbsolute | Capability::PasteText;
+}
+
+void RdpDevice::open()
+{
+	if (state() == State::Connecting || state() == State::Connected)
+		return;
+	drop();
+	if (config().url.host().isEmpty()) {
+		setState(State::Failed, tr("No address is set for this device"));
+		return;
+	}
+	m_link = std::make_shared<RdpLink>();
+	m_link->config = config();
+	m_link->device = this;
+	m_link->videoWanted = m_videoWanted;
+	setState(State::Connecting, tr("Connecting"));
+	std::thread([link = m_link] { link->run(); }).detach();
+}
+
+void RdpDevice::close()
+{
+	drop();
+	setState(State::Disconnected);
+}
+
+// Lets go of the thread: it hears nothing more from here, ends its connection and cleans up.
+void RdpDevice::drop()
+{
+	if (!m_link)
+		return;
+	{
+		std::lock_guard lock(m_link->mutex);
+		m_link->device = nullptr;
+		m_link->stop = true;
+		if (m_link->context)
+			freerdp_abort_connect_context(m_link->context);
+	}
+	SetEvent(m_link->wake);
+	m_link.reset();
+}
+
+void RdpDevice::startVideo()
+{
+	m_videoWanted = true;
+	if (m_link) {
+		m_link->videoWanted = true;
+		m_link->refresh = true; // a still desktop sends nothing new
+		SetEvent(m_link->wake);
+	}
+}
+
+void RdpDevice::stopVideo()
+{
+	m_videoWanted = false;
+	if (m_link)
+		m_link->videoWanted = false;
+}
+
+void RdpDevice::sendKey(quint16 hidUsage, bool down)
+{
+	quint8 code = 0;
+	bool extended = false;
+	if (state() != State::Connected || !pcScancodeFromHidUsage(hidUsage, &code, &extended))
+		return;
+	RdpLink::Input input{RdpLink::Input::Key};
+	input.code = code;
+	input.extended = extended;
+	input.down = down;
+	m_link->push(input);
+}
+
+void RdpDevice::sendMouseMoveAbsolute(double x, double y)
+{
+	if (state() != State::Connected)
+		return;
+	RdpLink::Input input{RdpLink::Input::Move};
+	input.x = x;
+	input.y = y;
+	m_link->push(input);
+}
+
+void RdpDevice::sendMouseButton(MouseButton button, bool down)
+{
+	if (state() != State::Connected)
+		return;
+	RdpLink::Input input{RdpLink::Input::Button};
+	switch (button) {
+	case MouseButton::Left: input.flags = PTR_FLAGS_BUTTON1; break;
+	case MouseButton::Right: input.flags = PTR_FLAGS_BUTTON2; break;
+	case MouseButton::Middle: input.flags = PTR_FLAGS_BUTTON3; break;
+	case MouseButton::Back:
+	case MouseButton::Forward:
+		input.kind = RdpLink::Input::ExtendedButton;
+		input.flags = button == MouseButton::Back ? PTR_XFLAGS_BUTTON1 : PTR_XFLAGS_BUTTON2;
+		break;
+	}
+	if (down)
+		input.flags |= input.kind == RdpLink::Input::Button ? PTR_FLAGS_DOWN : PTR_XFLAGS_DOWN;
+	m_link->push(input);
+}
+
+void RdpDevice::sendMouseWheel(int dx, int dy)
+{
+	if (state() != State::Connected)
+		return;
+	// One event per step of 120 units; the amount is nine bits, two's complement.
+	const auto send = [this](int steps, quint16 axis) {
+		RdpLink::Input input{RdpLink::Input::Button};
+		input.flags = axis | (steps > 0 ? 0x0078 : (PTR_FLAGS_WHEEL_NEGATIVE | 0x0088));
+		for (int step = 0; step < qMin(qAbs(steps), 20); ++step)
+			m_link->push(input);
+	};
+	if (dy)
+		send(dy, PTR_FLAGS_WHEEL);
+	if (dx)
+		send(dx, PTR_FLAGS_HWHEEL);
+}
+
+// As Unicode characters, which Windows takes whatever the session's keyboard layout is.
+void RdpDevice::pasteText(const QString &text)
+{
+	if (state() != State::Connected)
+		return;
+	for (const QChar character : text) {
+		if (character == QLatin1Char('\r'))
+			continue;
+		if (character == QLatin1Char('\n')) {
+			sendKey(0x28, true); // Enter
+			sendKey(0x28, false);
+			continue;
+		}
+		RdpLink::Input input{RdpLink::Input::Unicode};
+		input.code = character.unicode();
+		m_link->push(input);
+		input.flags = KBD_FLAGS_RELEASE;
+		m_link->push(input);
+	}
+}
+
+} // namespace kvmux

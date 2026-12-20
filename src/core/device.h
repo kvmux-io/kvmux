@@ -3,8 +3,10 @@
 #include "core/types.h"
 #include "core/videoframe.h"
 
+#include <QImage>
 #include <QList>
 #include <QObject>
+#include <QPoint>
 
 class QSslError;
 
@@ -63,6 +65,10 @@ signals:
 	void videoFrame(const kvmux::VideoFrame &frame);
 	void videoReset(); // the stream starts anew (a new resolution, a new source)
 	void portsChanged();
+	// From a device whose picture has no mouse pointer in it (a remote desktop, which sends the
+	// pointer apart): the pointer's shape there, for a front end to show as its own pointer over
+	// the picture. A null image is the usual arrow; a transparent one, no pointer at all.
+	void pointerShapeChanged(const QImage &shape, const QPoint &hotSpot);
 	// The device showed a certificate that does not verify and is not the trusted one. The
 	// connection fails after this. details is text for a person: who, until when, fingerprint.
 	void certificateRejected(const QByteArray &sha256, const QString &details);

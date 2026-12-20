@@ -1,0 +1,50 @@
+#pragma once
+
+#include "core/device.h"
+
+#include <memory>
+
+namespace kvmux {
+
+struct RdpLink;
+
+// A Windows machine's own remote desktop (RDP), through the FreeRDP library. Not a KVM: it shows
+// a login session, not the machine's screen, and only while Windows runs. Built only when
+// FreeRDP 3 is found.
+//
+// The device's address is the machine (rdp://pc.example, port 3389 unless given). User and
+// password are a Windows login; "DOMAIN\user" names a domain. Its settings ("extra"):
+//   width, height  the size of the remote desktop; 1920 x 1080 when empty
+//
+// One monitor. FreeRDP works on a thread of its own, which draws into a buffer in memory; the
+// pictures come from there, and keys and mouse go to it through a queue. Keys are sent as
+// scancodes, so the session's keyboard layout applies, as for a real keyboard; pasted text goes
+// as Unicode characters and needs no layout.
+class RdpDevice : public Device {
+	Q_OBJECT
+public:
+	explicit RdpDevice(const DeviceConfig &config, QObject *parent = nullptr);
+	~RdpDevice() override;
+
+	Capabilities capabilities() const override;
+
+	void open() override;
+	void close() override;
+	void startVideo() override;
+	void stopVideo() override;
+
+	void sendKey(quint16 hidUsage, bool down) override;
+	void sendMouseMoveAbsolute(double x, double y) override;
+	void sendMouseButton(MouseButton button, bool down) override;
+	void sendMouseWheel(int dx, int dy) override;
+	void pasteText(const QString &text) override;
+
+private:
+	friend struct RdpLink;
+	void drop();
+
+	std::shared_ptr<RdpLink> m_link; // shared with the FreeRDP thread, which outlives a close()
+	bool m_videoWanted = false;
+};
+
+} // namespace kvmux

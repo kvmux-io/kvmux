@@ -43,6 +43,7 @@ VideoView::VideoView(Device *device, QWidget *parent) : QWidget(parent), m_devic
 
 	m_grab = new KeyGrab(this);
 	connect(m_grab, &KeyGrab::key, this, &VideoView::sendKey);
+	connect(m_device, &Device::pointerShapeChanged, this, &VideoView::setDevicePointer);
 }
 
 void VideoView::setInputEnabled(bool enabled)
@@ -54,14 +55,48 @@ void VideoView::setInputEnabled(bool enabled)
 	m_inputEnabled = enabled;
 	m_movePending = false;
 	m_grab->setActive(enabled && m_grabWanted && hasFocus());
-	setSmallPointer(m_smallPointer);
+	updatePointer();
 }
 
 void VideoView::setSmallPointer(bool small)
 {
 	m_smallPointer = small;
+	updatePointer();
+}
+
+void VideoView::setDevicePointer(const QImage &shape, const QPoint &hotSpot)
+{
+	m_hasDevicePointer = true;
+	m_devicePointer = shape;
+	m_devicePointerHotSpot = hotSpot;
+	updatePointer();
+}
+
+void VideoView::updatePointer()
+{
 	// While only watching, the plain arrow: this pointer moves nothing on the device.
-	if (!small || !m_inputEnabled) {
+	if (!m_inputEnabled) {
+		unsetCursor();
+		return;
+	}
+	if (m_hasDevicePointer) {
+		// The device's pointer, as large as the picture is drawn.
+		m_pointerScale = m_pictureSize.isEmpty() ? 1 : pictureRect().width() / m_pictureSize.width();
+		if (m_devicePointer.isNull()) {
+			unsetCursor();
+			return;
+		}
+		QPixmap shape = QPixmap::fromImage(m_devicePointer);
+		QPointF hotSpot = m_devicePointerHotSpot;
+		if (qAbs(m_pointerScale - 1) > 0.05) {
+			const QSize scaled = (QSizeF(shape.size()) * m_pointerScale).toSize().expandedTo(QSize(1, 1));
+			shape = shape.scaled(scaled, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+			hotSpot *= m_pointerScale;
+		}
+		setCursor(QCursor(shape, qRound(hotSpot.x()), qRound(hotSpot.y())));
+		return;
+	}
+	if (!m_smallPointer) {
 		unsetCursor();
 		return;
 	}
@@ -94,14 +129,19 @@ void VideoView::resizeEvent(QResizeEvent *event)
 {
 	m_surface->setGeometry(rect());
 	QWidget::resizeEvent(event);
+	if (m_hasDevicePointer)
+		updatePointer();
 }
 
 void VideoView::showFrame(const VideoFrame &frame)
 {
 	if (!frame.isValid() || frame.layout() == VideoFrame::Layout::Invalid)
 		return;
+	const bool resized = m_pictureSize != QSize(frame.width(), frame.height());
 	m_pictureSize = QSize(frame.width(), frame.height());
 	m_surface->setFrame(frame);
+	if (resized && m_hasDevicePointer)
+		updatePointer();
 }
 
 // Where the picture is inside the widget: fitted, centred, bars on two sides.

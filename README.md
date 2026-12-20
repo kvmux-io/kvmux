@@ -10,6 +10,7 @@ the built-in MCP server. Actions (HTTP calls, scripts) are still to come.
 |---|---|---|
 | GL.iNet Comet (GLKVM firmware) | `glkvm` | H.264 or H.265, whichever the device is set to. The setting `video` (`h264` or `h265`) changes the device to that, for all its users. |
 | Proxmox VE guest console | `proxmox` | The console of one VM or container (VNC through the Proxmox API). Log in with a user such as `root@pam`, or with an API token: `user@realm!token` as the user and the token's secret as the password. Pasted text is typed with a US keyboard layout. |
+| Windows Remote Desktop (RDP) | `rdp` | A Windows machine's own remote desktop: a login session, not the machine's screen, so nothing before Windows runs. One monitor; the settings `width` and `height` give its size (1920 x 1080 when left out). Log in with a Windows user; `DOMAIN\user` for a domain account. The mouse pointer is not part of the picture: the window shows it as its own pointer, and pictures taken by the CLI or an agent have none. In builds with FreeRDP only (see Build). |
 
 ## Layout
 
@@ -17,7 +18,7 @@ the built-in MCP server. Actions (HTTP calls, scripts) are still to come.
 |---|---|
 | `src/core` | The headless core: the `Device` interface, the driver registry, the video decoder, sessions. |
 | `src/core/mcp` | The MCP server: the tools, and the HTTP transport. |
-| `src/core/drivers` | One folder per driver: `glkvm`, `proxmox`. |
+| `src/core/drivers` | One folder per driver: `glkvm`, `proxmox`, `rdp`. |
 | `src/core/rfb` | The RFB (VNC) protocol, without a transport, for drivers that carry it. |
 | `src/cli` | `kvmux-cli`: the core without windows. `snapshot` saves one picture. |
 | `src/app` | `kvmux`: the GUI. |
@@ -36,6 +37,11 @@ to compare or to get around a driver.
 Needs Qt 6.12 or later, CMake, Ninja and a C++20 compiler. FFmpeg (LGPL build) is downloaded on
 Windows and taken from the system (`pkg-config`) on macOS and Linux. On Linux, Qt's drawing
 interface also needs the headers of libxkbcommon (Debian and Ubuntu: `libxkbcommon-dev`).
+
+The RDP device type is built when FreeRDP 3 is found, and left out otherwise: `freerdp3-dev` on
+Debian and Ubuntu, `freerdp` from Homebrew on macOS; on Windows, a FreeRDP 3 build with its
+folder in `CMAKE_PREFIX_PATH`. CMake says which it is ("kvmux: RDP driver: yes"). `-DKVMUX_RDP=ON`
+makes a missing FreeRDP an error, `-DKVMUX_RDP=OFF` leaves the driver out.
 
 Every build needs `KVMUX_QT_DIR`: the Qt kit to build against, for example
 `C:\Qt\6.x.y\msvc2022_64` (on Windows on ARM: `msvc2022_arm64`). Set it in your environment, or in a `CMakeUserPresets.json` of your own
@@ -99,6 +105,8 @@ that only that type has:
 ```
 kvmux-cli add --name build-vm --driver proxmox --url https://pve.example:8006 \
     --user root@pam --set vmid=100 --password-file password.txt
+kvmux-cli add --name office-pc --driver rdp --url rdp://pc.example \
+    --user alice --set width=2560 --set height=1440 --password-file password.txt
 ```
 
 ## Agents (MCP)
@@ -147,7 +155,11 @@ A driver delivers its video in one of two ways: compressed packets (`videoPacket
 core decodes, or finished pictures (`videoFrame`). `kvmux::VideoFeed` gives a front end the
 newest picture either way.
 
+A device whose picture has no mouse pointer in it sends the pointer's shape with
+`pointerShapeChanged`; the window then shows that as its own pointer.
+
 ## Licence rule
 
 Only Qt modules that the open-source edition offers under the LGPL, and an LGPL build of FFmpeg,
 both linked dynamically. The allowed Qt modules are listed in the top `CMakeLists.txt`.
+FreeRDP, which the optional RDP driver uses, is under the Apache licence 2.0.

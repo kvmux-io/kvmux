@@ -35,6 +35,9 @@ public:
 	// combinations still work.
 	void setInputEnabled(bool enabled);
 	bool inputEnabled() const { return m_inputEnabled; }
+	// The device's own pointer shape (Device::pointerShapeChanged): from the first one on, it
+	// is the pointer over the picture, instead of the dot or the arrow.
+	void setDevicePointer(const QImage &shape, const QPoint &hotSpot);
 
 signals:
 	void fullScreenToggleRequested();
@@ -56,6 +59,7 @@ private:
 	bool handleMouse(QEvent *event, const QPointF &position);
 	QRectF pictureRect() const;
 	void sendPendingMove();
+	void updatePointer();
 
 	kvmux::Device *m_device = nullptr;
 	VideoSurface *m_surface = nullptr;
@@ -69,4 +73,8 @@ private:
 	bool m_grabWanted = true;
 	bool m_inputEnabled = true;
 	bool m_smallPointer = false;
+	bool m_hasDevicePointer = false;
+	QImage m_devicePointer;
+	QPoint m_devicePointerHotSpot;
+	qreal m_pointerScale = 1;
 };

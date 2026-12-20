@@ -24,6 +24,11 @@ if(WIN32)
 	target_sources(kvmux_core PRIVATE gpu/d3d11share.h gpu/d3d11share.cpp)
 	target_link_libraries(kvmux_core PRIVATE d3d11 dxgi)
 endif()
+if(KVMUX_HAVE_RDP)
+	target_sources(kvmux_core PRIVATE drivers/rdp/rdpdevice.h drivers/rdp/rdpdevice.cpp)
+	target_compile_definitions(kvmux_core PRIVATE KVMUX_HAVE_RDP)
+	target_link_libraries(kvmux_core PRIVATE kvmux::freerdp)
+endif()
 target_include_directories(kvmux_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/..)
 target_link_libraries(kvmux_core
 	PUBLIC Qt6::Core Qt6::Gui Qt6::Network Qt6::WebSockets
