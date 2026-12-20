@@ -4,7 +4,8 @@ A native desktop viewer and controller for IP KVMs, built to take new device typ
 
 Status: early. It shows a device's screen in a window and sends keyboard, mouse and pasted text.
 Devices are saved in a list, and several can be open at once. An agent can use them too, through
-the built-in MCP server. Actions (HTTP calls, scripts) are still to come.
+the built-in MCP server. A device can also carry actions of its own: web requests and commands,
+for a power switch or a hardware KVM's port.
 
 | Device type | Driver | Notes |
 |---|---|---|
