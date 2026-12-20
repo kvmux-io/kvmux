@@ -39,8 +39,9 @@ Windows and taken from the system (`pkg-config`) on macOS and Linux. On Linux, Q
 interface also needs the headers of libxkbcommon (Debian and Ubuntu: `libxkbcommon-dev`).
 
 The RDP device type is built when FreeRDP 3 is found, and left out otherwise: `freerdp3-dev` on
-Debian and Ubuntu, `freerdp` from Homebrew on macOS; on Windows, a FreeRDP 3 build with its
-folder in `CMAKE_PREFIX_PATH`. CMake says which it is ("kvmux: RDP driver: yes"). `-DKVMUX_RDP=ON`
+Debian and Ubuntu, `freerdp` from Homebrew on macOS; on Windows, a FreeRDP 3 build (vcpkg has
+one) with its folder, the one that holds `bin`, `lib` and `share`, in the environment variable
+`KVMUX_FREERDP_DIR`. CMake says which it is ("kvmux: RDP driver: yes"). `-DKVMUX_RDP=ON`
 makes a missing FreeRDP an error, `-DKVMUX_RDP=OFF` leaves the driver out.
 
 Every build needs `KVMUX_QT_DIR`: the Qt kit to build against, for example

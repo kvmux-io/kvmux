@@ -57,14 +57,15 @@ if(MSVC AND NOT KVMUX_RUNTIME_DLLS)
 endif()
 
 # Makes a target's executable runnable from its build folder on Windows, also on a machine with
-# nothing installed: copies the FFmpeg DLLs and the compiler's runtime next to it, and lets
+# nothing installed: copies the FFmpeg DLLs (and FreeRDP's, when the RDP driver is built) and the
+# compiler's runtime next to it, and lets
 # windeployqt add the Qt DLLs and plugins. Nothing on other systems.
 function(kvmux_deploy_runtime target)
 	foreach(dll IN LISTS KVMUX_RUNTIME_DLLS)
 		add_custom_command(TARGET ${target} POST_BUILD
 			COMMAND ${CMAKE_COMMAND} -E copy_if_different ${dll} $<TARGET_FILE_DIR:${target}>)
 	endforeach()
-	foreach(dll IN LISTS KVMUX_FFMPEG_DLLS)
+	foreach(dll IN LISTS KVMUX_FFMPEG_DLLS KVMUX_FREERDP_DLLS)
 		add_custom_command(TARGET ${target} POST_BUILD
 			COMMAND ${CMAKE_COMMAND} -E copy_if_different ${dll} $<TARGET_FILE_DIR:${target}>)
 	endforeach()

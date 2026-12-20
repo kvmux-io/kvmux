@@ -14,7 +14,7 @@
 			"condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Windows" },
 			"cacheVariables": {
 				"CMAKE_BUILD_TYPE": "RelWithDebInfo",
-				"CMAKE_PREFIX_PATH": "$env{KVMUX_QT_DIR}"
+				"CMAKE_PREFIX_PATH": "$env{KVMUX_QT_DIR};$env{KVMUX_FREERDP_DIR}"
 			}
 		},
 		{

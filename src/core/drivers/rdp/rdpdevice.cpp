@@ -28,6 +28,7 @@
 #include <freerdp/input.h>
 #include <freerdp/scancode.h>
 #include <winpr/synch.h>
+#include <winpr/winsock.h>
 #include <winpr/wlog.h>
 
 Q_LOGGING_CATEGORY(lcRdp, "kvmux.rdp")
@@ -87,7 +88,7 @@ struct RdpLink : std::enable_shared_from_this<RdpLink> {
 	std::mutex mutex;              // for the three below
 	RdpDevice *device = nullptr;   // null once the device closed; written on the device's thread
 	std::deque<Input> inputs;
-	rdpContext *context = nullptr; // while the thread has one
+	rdpContext *live = nullptr;    // the thread's context, while it has one
 	std::atomic<bool> stop{false};
 	std::atomic<bool> videoWanted{false};
 	std::atomic<bool> framePending{false}; // a picture is on its way to the device's thread
@@ -409,7 +410,15 @@ void RdpLink::run()
 	entry.Size = sizeof(entry);
 	entry.Version = RDP_CLIENT_INTERFACE_VERSION;
 	entry.ContextSize = sizeof(RdpContext);
-	entry.GlobalInit = []() -> BOOL { return TRUE; };
+	entry.GlobalInit = []() -> BOOL {
+#ifdef _WIN32
+		// Windows' sockets must be started by whoever uses them first, which can be FreeRDP.
+		WSADATA data;
+		return WSAStartup(MAKEWORD(2, 2), &data) == 0;
+#else
+		return TRUE;
+#endif
+	};
 	entry.GlobalUninit = [] {};
 	entry.ClientNew = clientNew;
 	entry.ClientFree = [](freerdp *, rdpContext *) {};
@@ -427,7 +436,7 @@ void RdpLink::run()
 	reinterpret_cast<RdpContext *>(made)->link = this;
 	{
 		std::lock_guard lock(mutex);
-		context = made; // from here, the device can abort the connection
+		live = made; // from here, the device can abort the connection
 	}
 
 	freerdp *instance = made->instance;
@@ -466,7 +475,7 @@ void RdpLink::run()
 
 	{
 		std::lock_guard lock(mutex);
-		context = nullptr;
+		live = nullptr;
 	}
 	freerdp_disconnect(instance);
 	freerdp_client_context_free(made);
@@ -521,8 +530,8 @@ void RdpDevice::drop()
 		std::lock_guard lock(m_link->mutex);
 		m_link->device = nullptr;
 		m_link->stop = true;
-		if (m_link->context)
-			freerdp_abort_connect_context(m_link->context);
+		if (m_link->live)
+			freerdp_abort_connect_context(m_link->live);
 	}
 	SetEvent(m_link->wake);
 	m_link.reset();
