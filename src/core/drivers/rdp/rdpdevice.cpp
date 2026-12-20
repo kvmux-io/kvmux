@@ -9,7 +9,9 @@
 
 #include <QCryptographicHash>
 #include <QElapsedTimer>
+#include <QBuffer>
 #include <QImage>
+#include <QtEndian>
 #include <QLocale>
 #include <QLoggingCategory>
 #include <QSslCertificate>
@@ -40,6 +42,62 @@ namespace {
 
 // The clipboard format for text: UTF-16, ended by a zero (Windows' CF_UNICODETEXT).
 constexpr UINT32 kUnicodeText = 13;
+// And for a picture: a bitmap header and its pixels, without a file header (CF_DIB).
+constexpr UINT32 kDib = 8;
+// Larger pictures stay where they are: 8K at 32 bits is 127 MB.
+constexpr qsizetype kMaxDib = 140 * 1000 * 1000;
+
+// A picture as CF_DIB: 32 bits a pixel, uncompressed, bottom row first.
+QByteArray dibFromImage(const QImage &source)
+{
+	const QImage image = source.convertToFormat(QImage::Format_RGB32);
+	if (image.isNull() || qsizetype(image.width()) * image.height() * 4 + 40 > kMaxDib)
+		return {};
+	QByteArray dib(40 + qsizetype(image.width()) * image.height() * 4, 0);
+	uchar *header = reinterpret_cast<uchar *>(dib.data());
+	qToLittleEndian<quint32>(40, header);
+	qToLittleEndian<qint32>(image.width(), header + 4);
+	qToLittleEndian<qint32>(image.height(), header + 8);
+	qToLittleEndian<quint16>(1, header + 12);  // planes
+	qToLittleEndian<quint16>(32, header + 14); // bits a pixel
+	qToLittleEndian<quint32>(quint32(dib.size() - 40), header + 20);
+	const qsizetype stride = qsizetype(image.width()) * 4;
+	for (int y = 0; y < image.height(); ++y) {
+		const QRgb *from = reinterpret_cast<const QRgb *>(image.constScanLine(image.height() - 1 - y));
+		uchar *to = header + 40 + y * stride;
+		for (int x = 0; x < image.width(); ++x)
+			qToLittleEndian<quint32>(from[x], to + x * 4); // blue, green, red, unused
+	}
+	return dib;
+}
+
+// CF_DIB as a picture: with the file header a .bmp has in front, Qt reads every kind of it.
+QImage imageFromDib(const QByteArray &dib)
+{
+	if (dib.size() < 40)
+		return {};
+	const uchar *header = reinterpret_cast<const uchar *>(dib.constData());
+	const quint32 headerSize = qFromLittleEndian<quint32>(header);
+	const quint16 bits = qFromLittleEndian<quint16>(header + 14);
+	const quint32 compression = qFromLittleEndian<quint32>(header + 16);
+	quint32 colours = qFromLittleEndian<quint32>(header + 32);
+	if (colours == 0 && bits <= 8)
+		colours = 1u << bits;
+	// A 40-byte header with "bit fields" is followed by three colour masks.
+	const quint32 pixels = headerSize + (headerSize == 40 && compression == 3 ? 12 : 0) + colours * 4;
+	if (pixels >= quint32(dib.size()))
+		return {};
+	QByteArray file(14, 0);
+	file[0] = 'B';
+	file[1] = 'M';
+	qToLittleEndian<quint32>(quint32(14 + dib.size()), reinterpret_cast<uchar *>(file.data()) + 2);
+	qToLittleEndian<quint32>(14 + pixels, reinterpret_cast<uchar *>(file.data()) + 10);
+	file += dib;
+	QImage image;
+	image.loadFromData(file, "BMP");
+	// Windows leaves the fourth byte of 32-bit pixels at zero, which would read as transparent.
+	return image.hasAlphaChannel() ? image.convertToFormat(QImage::Format_RGB32) : image;
+}
 
 // At most this often a picture goes to the device's thread, in milliseconds.
 constexpr int kFrameInterval = 15;
@@ -98,6 +156,7 @@ struct RdpLink : std::enable_shared_from_this<RdpLink> {
 	std::atomic<bool> framePending{false}; // a picture is on its way to the device's thread
 	std::atomic<bool> refresh{false};      // the device wants the picture as it is now
 	QString clipboardText;                 // this computer's, under the mutex
+	QByteArray clipboardImage;             // the same, a picture as CF_DIB; one of the two is empty
 	std::atomic<bool> clipboardChanged{false};
 
 	// The thread's own.
@@ -107,6 +166,8 @@ struct RdpLink : std::enable_shared_from_this<RdpLink> {
 	QElapsedTimer sinceFrame;
 	quint16 mouseX = 0, mouseY = 0;
 	bool clipboardSends = true, clipboardReceives = false; // from the device's settings
+	bool clipboardImages = false;                          // pictures too, not only text
+	UINT32 clipboardAsked = 0;                             // the format of the request under way
 	CliprdrClientContext *clipboard = nullptr;             // once the server is ready for it
 
 	static RdpLink *of(rdpContext *context) { return reinterpret_cast<RdpContext *>(context)->link; }
@@ -235,8 +296,9 @@ void RdpLink::postDisconnect(freerdp *instance)
 	gdi_free(instance);
 }
 
-// The clipboard channel. Text only: each side tells the other when it has new text (a format
-// list), and the text itself crosses when the other side asks for it. Windows asks when
+// The clipboard channel. Text, and pictures when the device's settings allow them: each side
+// tells the other when it has something new (a format list), and the thing itself crosses when
+// the other side asks for it. Windows asks when
 // something is pasted; this side asks at once, so that this computer's clipboard has the text.
 void RdpLink::channelConnected(void *context, const ChannelConnectedEventArgs *e)
 {
@@ -272,22 +334,31 @@ void RdpLink::channelConnected(void *context, const ChannelConnectedEventArgs *e
 			return error;
 		if (!link->clipboardReceives)
 			return CHANNEL_RC_OK;
+		// Text when there is text (a program that copies both means the text); else a picture.
+		bool text = false, picture = false;
 		for (UINT32 i = 0; i < list->numFormats; ++i) {
-			if (list->formats[i].formatId != kUnicodeText)
-				continue;
-			CLIPRDR_FORMAT_DATA_REQUEST request = {};
-			request.common.msgType = CB_FORMAT_DATA_REQUEST;
-			request.common.dataLen = 4;
-			request.requestedFormatId = kUnicodeText;
-			return clip->ClientFormatDataRequest(clip, &request);
+			text = text || list->formats[i].formatId == kUnicodeText;
+			picture = picture || list->formats[i].formatId == kDib;
 		}
-		return CHANNEL_RC_OK;
+		if (!text && !(picture && link->clipboardImages))
+			return CHANNEL_RC_OK;
+		CLIPRDR_FORMAT_DATA_REQUEST request = {};
+		request.common.msgType = CB_FORMAT_DATA_REQUEST;
+		request.common.dataLen = 4;
+		request.requestedFormatId = link->clipboardAsked = text ? kUnicodeText : kDib;
+		return clip->ClientFormatDataRequest(clip, &request);
 	};
 	clip->ServerFormatListResponse = [](CliprdrClientContext *, const CLIPRDR_FORMAT_LIST_RESPONSE *) -> UINT { return CHANNEL_RC_OK; };
 	clip->ServerFormatDataResponse = [](CliprdrClientContext *clip, const CLIPRDR_FORMAT_DATA_RESPONSE *response) -> UINT {
 		auto *link = static_cast<RdpLink *>(clip->custom);
 		if (!link->clipboardReceives || response->common.msgFlags != CB_RESPONSE_OK || !response->requestedFormatData)
 			return CHANNEL_RC_OK;
+		if (link->clipboardAsked == kDib) {
+			const QImage image = imageFromDib(QByteArray(reinterpret_cast<const char *>(response->requestedFormatData), qsizetype(response->common.dataLen)));
+			if (!image.isNull())
+				link->post([image](RdpDevice *device) { emit device->clipboardImageReceived(image); });
+			return CHANNEL_RC_OK;
+		}
 		QString text = QString::fromUtf16(reinterpret_cast<const char16_t *>(response->requestedFormatData), qsizetype(response->common.dataLen / 2));
 		if (const qsizetype end = text.indexOf(QChar(u'\0')); end >= 0)
 			text.truncate(end);
@@ -298,12 +369,22 @@ void RdpLink::channelConnected(void *context, const ChannelConnectedEventArgs *e
 	clip->ServerFormatDataRequest = [](CliprdrClientContext *clip, const CLIPRDR_FORMAT_DATA_REQUEST *request) -> UINT {
 		auto *link = static_cast<RdpLink *>(clip->custom);
 		QString text;
-		if (link->clipboardSends && request->requestedFormatId == kUnicodeText) {
+		QByteArray image;
+		if (link->clipboardSends) {
 			std::lock_guard lock(link->mutex);
-			text = link->clipboardText;
+			if (request->requestedFormatId == kUnicodeText)
+				text = link->clipboardText;
+			else if (request->requestedFormatId == kDib && link->clipboardImages)
+				image = link->clipboardImage;
 		}
 		CLIPRDR_FORMAT_DATA_RESPONSE answer = {};
 		answer.common.msgType = CB_FORMAT_DATA_RESPONSE;
+		if (!image.isEmpty()) {
+			answer.common.msgFlags = CB_RESPONSE_OK;
+			answer.common.dataLen = UINT32(image.size());
+			answer.requestedFormatData = reinterpret_cast<const BYTE *>(image.constData());
+			return clip->ClientFormatDataResponse(clip, &answer);
+		}
 		if (text.isEmpty()) {
 			answer.common.msgFlags = CB_RESPONSE_FAIL;
 			return clip->ClientFormatDataResponse(clip, &answer);
@@ -326,22 +407,23 @@ void RdpLink::channelDisconnected(void *context, const ChannelDisconnectedEventA
 	of(static_cast<rdpContext *>(context))->clipboard = nullptr;
 }
 
-// Tells the server what this computer's clipboard has for it: text, or nothing.
+// Tells the server what this computer's clipboard has for it: text, a picture, or nothing.
 void RdpLink::offerClipboard()
 {
 	if (!clipboard)
 		return;
-	bool hasText = false;
+	CLIPRDR_FORMAT format = {};
 	if (clipboardSends) {
 		std::lock_guard lock(mutex);
-		hasText = !clipboardText.isEmpty();
+		if (!clipboardText.isEmpty())
+			format.formatId = kUnicodeText;
+		else if (clipboardImages && !clipboardImage.isEmpty())
+			format.formatId = kDib;
 	}
-	CLIPRDR_FORMAT text = {};
-	text.formatId = kUnicodeText;
 	CLIPRDR_FORMAT_LIST list = {};
 	list.common.msgType = CB_FORMAT_LIST;
-	list.numFormats = hasText ? 1 : 0;
-	list.formats = hasText ? &text : nullptr;
+	list.numFormats = format.formatId ? 1 : 0;
+	list.formats = format.formatId ? &format : nullptr;
 	clipboard->ClientFormatList(clipboard, &list);
 }
 
@@ -445,6 +527,7 @@ bool RdpLink::configure(rdpSettings *settings)
 	const QString sharing = config.extra.value(QStringLiteral("clipboard")).toString().trimmed().toLower();
 	clipboardSends = sharing.isEmpty() || sharing == QLatin1String("send") || sharing == QLatin1String("both");
 	clipboardReceives = sharing == QLatin1String("receive") || sharing == QLatin1String("both");
+	clipboardImages = config.extra.value(QStringLiteral("clipboard_images")).toString().trimmed().toLower() == QLatin1String("yes");
 	ok = ok && freerdp_settings_set_bool(settings, FreeRDP_RedirectClipboard, clipboardSends || clipboardReceives ? TRUE : FALSE);
 	ok = ok && freerdp_settings_set_bool(settings, FreeRDP_AudioPlayback, FALSE);
 	ok = ok && freerdp_settings_set_bool(settings, FreeRDP_CertificateCallbackPreferPEM, TRUE);
@@ -639,6 +722,7 @@ void RdpDevice::open()
 	m_link->device = this;
 	m_link->videoWanted = m_videoWanted;
 	m_link->clipboardText = m_clipboardText;
+	m_link->clipboardImage = m_clipboardImage;
 	setState(State::Connecting, tr("Connecting"));
 	std::thread([link = m_link] { link->run(); }).detach();
 }
@@ -746,13 +830,33 @@ void RdpDevice::sendMouseWheel(int dx, int dy)
 void RdpDevice::setClipboardText(const QString &text)
 {
 	m_clipboardText = text;
+	m_clipboardImage.clear();
 	if (!m_link)
 		return;
 	{
 		std::lock_guard lock(m_link->mutex);
-		if (m_link->clipboardText == text)
+		if (m_link->clipboardText == text && m_link->clipboardImage.isEmpty())
 			return;
 		m_link->clipboardText = text;
+		m_link->clipboardImage.clear();
+	}
+	m_link->clipboardChanged = true;
+	SetEvent(m_link->wake);
+}
+
+void RdpDevice::setClipboardImage(const QImage &image)
+{
+	const QByteArray dib = dibFromImage(image);
+	m_clipboardImage = dib;
+	m_clipboardText.clear();
+	if (!m_link)
+		return;
+	{
+		std::lock_guard lock(m_link->mutex);
+		if (m_link->clipboardImage == dib && m_link->clipboardText.isEmpty())
+			return;
+		m_link->clipboardImage = dib;
+		m_link->clipboardText.clear();
 	}
 	m_link->clipboardChanged = true;
 	SetEvent(m_link->wake);

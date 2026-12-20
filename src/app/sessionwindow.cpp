@@ -17,6 +17,7 @@
 #include <QActionGroup>
 #include <QLabel>
 #include <QMenuBar>
+#include <QMimeData>
 #include <QMessageBox>
 #include <QPushButton>
 #include <QSettings>
@@ -72,8 +73,17 @@ SessionWindow::SessionWindow(Session *session, QWidget *parent)
 		const auto offer = [this, clipboard] {
 			if (!isActiveWindow())
 				return;
+			// A picture only when there is no text with it: a program that copies both means
+			// the text. Neither goes back to where it came from.
+			const QMimeData *data = clipboard->mimeData();
+			if (data && data->hasImage() && !data->hasText()) {
+				const QImage image = clipboard->image();
+				if (image != m_imageFromDevice)
+					m_device->setClipboardImage(image);
+				return;
+			}
 			const QString text = clipboard->text();
-			if (text != m_clipboardFromDevice) // not back to where it came from
+			if (text != m_clipboardFromDevice)
 				m_device->setClipboardText(text);
 		};
 		connect(clipboard, &QClipboard::dataChanged, this, offer);
@@ -81,6 +91,10 @@ SessionWindow::SessionWindow(Session *session, QWidget *parent)
 		connect(device, &Device::clipboardTextReceived, this, [this, clipboard](const QString &text) {
 			m_clipboardFromDevice = text;
 			clipboard->setText(text);
+		});
+		connect(device, &Device::clipboardImageReceived, this, [this, clipboard](const QImage &image) {
+			m_imageFromDevice = image;
+			clipboard->setImage(image);
 		});
 	}
 

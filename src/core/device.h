@@ -57,6 +57,8 @@ public:
 	// copied on the machine comes in clipboardTextReceived(). The device's own settings say
 	// which directions are open; a closed one does nothing.
 	virtual void setClipboardText(const QString &text);
+	// The same for a picture; it takes the text's place, and a text takes its place again.
+	virtual void setClipboardImage(const QImage &image);
 
 	// Virtual media (Capability::VirtualMedia). Every call returns at once; mediaChanged() tells
 	// each new state, and mediaFailed() what the device refused. While a change is on its way,
@@ -86,6 +88,7 @@ signals:
 	void videoReset(); // the stream starts anew (a new resolution, a new source)
 	void portsChanged();
 	void clipboardTextReceived(const QString &text);
+	void clipboardImageReceived(const QImage &image);
 	void mediaChanged();
 	void mediaFailed(const QString &message);
 	// From a device whose picture has no mouse pointer in it (a remote desktop, which sends the

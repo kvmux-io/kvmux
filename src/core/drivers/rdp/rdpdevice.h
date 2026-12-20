@@ -41,6 +41,7 @@ public:
 	void sendMouseWheel(int dx, int dy) override;
 	void pasteText(const QString &text) override;
 	void setClipboardText(const QString &text) override;
+	void setClipboardImage(const QImage &image) override;
 
 private:
 	friend struct RdpLink;
@@ -49,6 +50,7 @@ private:
 	std::shared_ptr<RdpLink> m_link; // shared with the FreeRDP thread, which outlives a close()
 	bool m_videoWanted = false;
 	QString m_clipboardText; // this computer's, for the next connection too
+	QByteArray m_clipboardImage; // the same, a picture as Windows' CF_DIB; one of the two is empty
 };
 
 } // namespace kvmux
