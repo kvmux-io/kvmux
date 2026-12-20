@@ -1,5 +1,7 @@
 #include "mainwindow.h"
 
+#include "actionsdialog.h"
+
 #include "devicedelegate.h"
 #include "devicedialog.h"
 #include "portpicker.h"
@@ -297,6 +299,15 @@ void MainWindow::showDeviceMenu(const QPoint &position)
 	QMenu menu(this);
 	menu.addAction(tr("Connect"), this, &MainWindow::connectDevice);
 	menu.addAction(tr("Edit..."), this, &MainWindow::editDevice);
+	if (const auto config = m_store.device(selectedId()); config && !config->actions.isEmpty()) {
+		menu.addSeparator();
+		for (const DeviceAction &action : config->actions) {
+			menu.addAction(action.name, this, [this, device = *config, action] {
+				statusBar()->showMessage(tr("%1: running...").arg(action.name));
+				runDeviceAction(this, device, action, [this](const QString &message) { statusBar()->showMessage(message, 8000); });
+			});
+		}
+	}
 	menu.addSeparator();
 	menu.addAction(tr("Remove"), this, &MainWindow::removeDevice);
 	menu.exec(m_list->viewport()->mapToGlobal(position));

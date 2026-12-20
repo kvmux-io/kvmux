@@ -70,6 +70,20 @@ void DeviceStore::load()
 		config.verifyTls = object.value(QLatin1String("verify_tls")).toBool(true);
 		config.tlsFingerprint = QByteArray::fromHex(object.value(QLatin1String("tls_fingerprint")).toString().toLatin1());
 		config.extra = object.value(QLatin1String("extra")).toObject().toVariantMap();
+		for (const QJsonValue &entry : object.value(QLatin1String("actions")).toArray()) {
+			const QJsonObject saved = entry.toObject();
+			DeviceAction action;
+			action.name = saved.value(QLatin1String("name")).toString();
+			action.kind = saved.value(QLatin1String("kind")).toString(QStringLiteral("http"));
+			action.method = saved.value(QLatin1String("method")).toString(QStringLiteral("GET"));
+			action.target = saved.value(QLatin1String("target")).toString();
+			action.headers = saved.value(QLatin1String("headers")).toString();
+			action.body = saved.value(QLatin1String("body")).toString();
+			action.confirm = saved.value(QLatin1String("confirm")).toBool();
+			action.agents = saved.value(QLatin1String("agents")).toBool();
+			if (!action.name.isEmpty())
+				config.actions.append(action);
+		}
 		if (!config.id.isEmpty())
 			m_devices.append(config);
 	}
@@ -92,6 +106,24 @@ bool DeviceStore::write()
 			object.insert(QStringLiteral("tls_fingerprint"), QString::fromLatin1(config.tlsFingerprint.toHex()));
 		if (!config.extra.isEmpty())
 			object.insert(QStringLiteral("extra"), QJsonObject::fromVariantMap(config.extra));
+		QJsonArray actions;
+		for (const DeviceAction &action : config.actions) {
+			QJsonObject saved{{QStringLiteral("name"), action.name}, {QStringLiteral("kind"), action.kind}, {QStringLiteral("target"), action.target}};
+			if (action.kind == QLatin1String("http")) {
+				saved.insert(QStringLiteral("method"), action.method);
+				if (!action.headers.isEmpty())
+					saved.insert(QStringLiteral("headers"), action.headers);
+				if (!action.body.isEmpty())
+					saved.insert(QStringLiteral("body"), action.body);
+			}
+			if (action.confirm)
+				saved.insert(QStringLiteral("confirm"), true);
+			if (action.agents)
+				saved.insert(QStringLiteral("agents"), true);
+			actions.append(saved);
+		}
+		if (!actions.isEmpty())
+			object.insert(QStringLiteral("actions"), actions);
 		devices.append(object);
 	}
 	if (!QDir().mkpath(QFileInfo(m_path).absolutePath()))

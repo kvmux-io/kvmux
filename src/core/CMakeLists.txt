@@ -14,6 +14,7 @@ qt_add_library(kvmux_core STATIC
 	cmdline.h cmdline.cpp
 	keymap.h keymap.cpp
 	devicestore.h devicestore.cpp
+	actionrunner.h actionrunner.cpp
 	secretstore.h secretstore.cpp
 	tlstrust.h tlstrust.cpp
 	rfb/rfbclient.h rfb/rfbclient.cpp

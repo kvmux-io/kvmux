@@ -2,6 +2,7 @@
 
 #include <QByteArray>
 #include <QFlags>
+#include <QList>
 #include <QMetaType>
 #include <QString>
 #include <QUrl>
@@ -88,6 +89,21 @@ struct MediaState {
 	qint64 uploadTotal = 0;
 };
 
+// An action of a device: something that belongs to the machine behind it but is not the
+// device's own doing, such as a network socket that powers the machine or a switch in front of
+// it. It is a web request, or a command run on this computer. In target, headers and body,
+// {host} stands for the host of the device's address and {name} for the device's name.
+struct DeviceAction {
+	QString name;
+	QString kind = QStringLiteral("http"); // "http" or "command"
+	QString method = QStringLiteral("GET"); // http: GET, POST or PUT
+	QString target;                         // http: the address; command: the command line
+	QString headers;                        // http: lines of "Name: value"
+	QString body;                           // http: sent with POST and PUT
+	bool confirm = false;                   // ask the person before it runs
+	bool agents = false;                    // agents (MCP) may run it
+};
+
 // How to reach one device. The password is held in memory only.
 struct DeviceConfig {
 	QString id;
@@ -101,6 +117,7 @@ struct DeviceConfig {
 	// device). Empty: only certificates that verify.
 	QByteArray tlsFingerprint;
 	QVariantMap extra; // driver-specific settings
+	QList<DeviceAction> actions;
 };
 
 } // namespace kvmux

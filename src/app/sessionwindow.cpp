@@ -1,5 +1,6 @@
 #include "sessionwindow.h"
 
+#include "actionsdialog.h"
 #include "certificateprompt.h"
 #include "mediadialog.h"
 
@@ -157,6 +158,17 @@ void SessionWindow::buildMenus()
 	session->addSeparator();
 	QAction *closeWindow = session->addAction(tr("Close"), this, &SessionWindow::close);
 	closeWindow->setShortcut(QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_W));
+
+	// The device's own actions, as saved when the session opened.
+	if (!m_device->config().actions.isEmpty()) {
+		QMenu *actions = menuBar()->addMenu(tr("Actions"));
+		for (const DeviceAction &action : m_device->config().actions) {
+			actions->addAction(action.name, this, [this, action] {
+				statusBar()->showMessage(tr("%1: running...").arg(action.name));
+				runDeviceAction(this, m_device->config(), action, [this](const QString &message) { statusBar()->showMessage(message, 8000); });
+			});
+		}
+	}
 
 	QMenu *view = menuBar()->addMenu(tr("View"));
 	QAction *fullScreen = view->addAction(tr("Full Screen"), this, &SessionWindow::toggleFullScreen);

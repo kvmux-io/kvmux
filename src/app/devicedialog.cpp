@@ -1,10 +1,13 @@
 #include "devicedialog.h"
 
+#include "actionsdialog.h"
+
 #include "core/driverregistry.h"
 
 #include <QComboBox>
 #include <QDialogButtonBox>
 #include <QFormLayout>
+#include <QHBoxLayout>
 #include <QLabel>
 #include <QLineEdit>
 #include <QMessageBox>
@@ -55,6 +58,28 @@ DeviceDialog::DeviceDialog(const DeviceConfig &config, QWidget *parent) : QDialo
 		m_password->setPlaceholderText(tr("Unchanged"));
 	m_form->addRow(tr("Password"), m_password);
 
+	// What else belongs to the machine: see ActionsDialog. Saved with the device.
+	auto *actionsRow = new QHBoxLayout;
+	m_actions = new QLabel(this);
+	m_actions->setObjectName(QStringLiteral("deviceActionCount"));
+	auto *editActions = new QPushButton(tr("Actions..."), this);
+	editActions->setObjectName(QStringLiteral("deviceActions"));
+	editActions->setAutoDefault(false);
+	actionsRow->addWidget(m_actions, 1);
+	actionsRow->addWidget(editActions);
+	m_form->addRow(tr("Actions"), actionsRow);
+	connect(editActions, &QPushButton::clicked, this, [this] {
+		DeviceConfig shown = m_config;
+		shown.name = m_name->text().trimmed();
+		shown.url = QUrl(m_url->text().trimmed().contains(QLatin1String("://")) ? m_url->text().trimmed() : QStringLiteral("https://") + m_url->text().trimmed());
+		ActionsDialog dialog(shown, this);
+		if (dialog.exec() == QDialog::Accepted) {
+			m_config.actions = dialog.actions();
+			showActionCount();
+		}
+	});
+	showActionCount();
+
 	auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, this);
 	buttons->button(QDialogButtonBox::Ok)->setText(isNew ? tr("Add") : tr("Save"));
 	buttons->setContentsMargins(0, 8, 0, 0);
@@ -88,7 +113,7 @@ void DeviceDialog::driverChanged()
 		m_form->removeRow(field.value());
 	}
 	m_fields.clear();
-	int row = m_form->rowCount() - 1; // before the buttons
+	int row = m_form->rowCount() - 2; // before the actions and the buttons
 	for (const DriverRegistry::Field &field : driver->fields) {
 		auto *edit = new QLineEdit(typed.value(field.key, m_config.extra.value(field.key).toString()), this);
 		edit->setObjectName(QStringLiteral("deviceSetting_") + field.key);
@@ -123,6 +148,14 @@ void DeviceDialog::accept()
 			m_config.extra.insert(field.key(), field.value()->text().trimmed());
 	}
 	QDialog::accept();
+}
+
+void DeviceDialog::showActionCount()
+{
+	QStringList names;
+	for (const DeviceAction &action : m_config.actions)
+		names.append(action.name);
+	m_actions->setText(names.isEmpty() ? tr("None") : names.join(QStringLiteral(", ")));
 }
 
 DeviceConfig DeviceDialog::config() const { return m_config; }

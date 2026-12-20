@@ -26,6 +26,7 @@ public:
 
 private:
 	void driverChanged();
+	void showActionCount();
 
 	kvmux::DeviceConfig m_config;
 	QFormLayout *m_form = nullptr;
@@ -35,6 +36,7 @@ private:
 	QLineEdit *m_user = nullptr;
 	QLabel *m_userHint = nullptr;
 	QLineEdit *m_password = nullptr;
+	QLabel *m_actions = nullptr;
 	QHash<QString, QLineEdit *> m_fields; // the driver's own settings, by key
 	QString m_defaultUser;                // of the type chosen before, to tell an untouched field
 };

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "core/actionrunner.h"
 #include "core/sessionmanager.h"
 
 #include <QJsonArray>
@@ -66,6 +67,7 @@ private:
 	SessionManager *m_sessions = nullptr;
 	bool m_viewByDefault = false;
 	QTimer m_idle;
+	ActionRunner m_actions;
 };
 
 } // namespace kvmux

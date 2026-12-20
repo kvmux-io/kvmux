@@ -145,6 +145,10 @@ QJsonArray McpServer::tools()
 		tool("media_share_files", "Shows the computer the device's whole file store as a USB flash drive, which it can read "
 			"and write. The device cannot list or change its files meanwhile.", {}),
 		tool("media_disconnect", "Takes away the CD or the flash drive the computer sees from this device.", {}),
+		tool("list_actions", "The actions the person has set up for a device and opened to agents: things around the "
+			"computer that are not the KVM itself, such as switching its power or choosing it on a switch.", {}),
+		tool("run_action", "Runs one of a device's actions, by its name from list_actions.",
+			{{QStringLiteral("action"), field("string", "The action's name.")}}, {QStringLiteral("action")}),
 	};
 }
 
@@ -508,6 +512,40 @@ void McpServer::call(const QString &tool, const QJsonObject &arguments, Done don
 	static const QStringList inputTools = {QStringLiteral("mouse_move"), QStringLiteral("mouse_click"), QStringLiteral("mouse_drag"),
 		QStringLiteral("mouse_scroll"), QStringLiteral("key"), QStringLiteral("type_text")};
 	const bool isInput = inputTools.contains(tool);
+	if (tool == QLatin1String("list_actions") || tool == QLatin1String("run_action")) {
+		// About the saved device, whichever of its computers is meant: no session is needed.
+		const QString name = arguments.value(QLatin1String("device")).toString();
+		std::optional<DeviceConfig> found;
+		for (const DeviceConfig &config : m_sessions->store()->devices()) {
+			if (config.name.compare(name, Qt::CaseInsensitive) == 0 || config.id == name)
+				found = config;
+		}
+		if (!found) {
+			done(text(QStringLiteral("There is no device named \"%1\". list_devices gives the names.").arg(name), true));
+			return;
+		}
+		QStringList open;
+		for (const DeviceAction &action : found->actions) {
+			if (action.agents)
+				open.append(action.name);
+		}
+		if (tool == QLatin1String("list_actions")) {
+			done(text(open.isEmpty() ? QStringLiteral("%1 has no actions that agents may run. A person sets them up in the kvmux window.").arg(found->name)
+									 : QString::fromUtf8(QJsonDocument(QJsonArray::fromStringList(open)).toJson(QJsonDocument::Indented))));
+			return;
+		}
+		const QString wanted = arguments.value(QLatin1String("action")).toString();
+		for (const DeviceAction &action : found->actions) {
+			if (!action.agents || action.name.compare(wanted, Qt::CaseInsensitive) != 0)
+				continue;
+			m_actions.run(*found, action, [this, done, name = action.name](bool ok, const QString &message) {
+				done(text(QStringLiteral("%1: %2").arg(name, message), !ok));
+			});
+			return;
+		}
+		done(text(QStringLiteral("%1 has no action named \"%2\" that agents may run. list_actions gives the names.").arg(found->name, wanted), true));
+		return;
+	}
 	if (tool == QLatin1String("list_ports")) {
 		// The device itself, not one of its machines.
 		QJsonObject quiet = arguments;

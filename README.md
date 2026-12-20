@@ -113,6 +113,19 @@ kvmux-cli add --name office-pc --driver rdp --url rdp://pc.example \
     --user alice --set width=2560 --set height=1440 --password-file password.txt
 ```
 
+A device can have **actions**: what else belongs to the machine but is not the KVM's own doing,
+such as a network socket that powers it or a switch in front of it. An action is a web request
+(GET, POST or PUT, with headers and a body) or a command run on this computer. Add them under
+**Edit > Actions...**; they then appear in the device's context menu and in its window's
+**Actions** menu. `{host}` in an action stands for the host of the device's address. An action
+can ask before it runs, and agents may run only those you open to them. Actions are saved in
+the device list as plain text, so a token in a header is readable there.
+
+```
+kvmux-cli actions --device desk
+kvmux-cli action "Power Cycle" --device desk
+```
+
 A Comet can play a USB drive for the machine behind it (virtual media), in the two ways its
 own web page has: an image file from its store as a CD, or the whole store as a flash drive
 that the machine reads and writes. kvmux offers what the model has (the Comet Q has the flash
@@ -167,6 +180,7 @@ The token is in `mcp.json` beside `devices.json`. Whoever has it can use your de
 | `key` | Combinations such as `ctrl+alt+delete`, one after the other |
 | `type_text` | Text, typed as key presses |
 | `list_ports` | The computers behind a device that has several (a Proxmox server saved without a VM ID). The other tools then take one of them in `port` |
+| `list_actions`, `run_action` | The device's actions that you opened to agents |
 | `media_status`, `media_mount_image`, `media_share_files`, `media_disconnect` | A Comet's virtual drive: an image as a CD, or the file store as a USB flash drive |
 
 ## Adding a driver

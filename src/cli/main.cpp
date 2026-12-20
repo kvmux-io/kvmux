@@ -18,6 +18,8 @@
 //   kvmux-cli media eject --device desk
 //   kvmux-cli media remove boot.iso --device desk
 //   kvmux-cli latency --device desk                      time mouse moves until they show in the picture
+//   kvmux-cli actions --device desk                      the device's actions (added in the kvmux window)
+//   kvmux-cli action "Power Cycle" --device desk         runs one
 //   kvmux-cli mcp                                        an MCP server on standard input and output
 //   kvmux-cli serve [--port N]                           an MCP server over HTTP, without windows
 //
@@ -27,6 +29,7 @@
 #include "latency.h"
 #include "mcpcommands.h"
 
+#include "core/actionrunner.h"
 #include "core/cmdline.h"
 #include "core/device.h"
 #include "core/devicestore.h"
@@ -63,14 +66,14 @@ int argumentCount(const QString &command)
 {
 	if (command == QLatin1String("move") || command == QLatin1String("click"))
 		return 3;
-	if (command == QLatin1String("paste") || command == QLatin1String("remove"))
+	if (command == QLatin1String("paste") || command == QLatin1String("remove") || command == QLatin1String("action"))
 		return 2;
 	if (command == QLatin1String("tap"))
 		return -2;
 	if (command == QLatin1String("media"))
 		return -1;
 	if (command == QLatin1String("snapshot") || command == QLatin1String("latency") || command == QLatin1String("devices")
-		|| command == QLatin1String("ports")
+		|| command == QLatin1String("ports") || command == QLatin1String("actions")
 		|| command == QLatin1String("add") || command == QLatin1String("mcp") || command == QLatin1String("serve"))
 		return 1;
 	return 0;
@@ -88,7 +91,7 @@ int main(int argc, char *argv[])
 	parser.setApplicationDescription(QStringLiteral("kvmux without windows."));
 	parser.addHelpOption();
 	parser.addPositionalArgument(QStringLiteral("command"),
-		QStringLiteral("devices | add | remove NAME | ports | media [insert NAME | share | eject | upload FILE | remove NAME] | snapshot | move X Y | click X Y | tap USAGE... | paste TEXT | latency | mcp | serve"));
+		QStringLiteral("devices | add | remove NAME | ports | media [insert NAME | share | eject | upload FILE | remove NAME] | actions | action NAME | snapshot | move X Y | click X Y | tap USAGE... | paste TEXT | latency | mcp | serve"));
 	addDeviceOptions(parser);
 	parser.addOptions({
 		{QStringLiteral("device"), QStringLiteral("A saved device, by name."), QStringLiteral("name")},
@@ -142,6 +145,35 @@ int main(int argc, char *argv[])
 			QCoreApplication::exit(error.isEmpty() ? 0 : 1);
 		});
 		return app.exec();
+	}
+
+	if (command == QLatin1String("actions") || command == QLatin1String("action")) {
+		const auto saved = findSaved(store, parser.value(QStringLiteral("device")));
+		if (!saved) {
+			err << "Name a saved device: --device NAME" << Qt::endl;
+			return 2;
+		}
+		if (command == QLatin1String("actions")) {
+			for (const DeviceAction &action : saved->actions) {
+				out << action.name << "  " << (action.kind == QLatin1String("http") ? action.method + QLatin1Char(' ') : QString()) << action.target
+					<< (action.agents ? "  (agents too)" : "") << Qt::endl;
+			}
+			if (saved->actions.isEmpty())
+				err << saved->name << " has no actions. Add them in the kvmux window: Edit, Actions." << Qt::endl;
+			return 0;
+		}
+		for (const DeviceAction &action : saved->actions) {
+			if (action.name.compare(arguments.at(1), Qt::CaseInsensitive) != 0)
+				continue;
+			ActionRunner runner;
+			runner.run(*saved, action, [](bool ok, const QString &message) {
+				(ok ? out : err) << message << Qt::endl;
+				QCoreApplication::exit(ok ? 0 : 1);
+			});
+			return app.exec();
+		}
+		err << saved->name << " has no action named " << arguments.at(1) << Qt::endl;
+		return 1;
 	}
 
 	QString error;
