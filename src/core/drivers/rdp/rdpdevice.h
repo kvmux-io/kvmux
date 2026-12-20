@@ -15,6 +15,8 @@ struct RdpLink;
 // The device's address is the machine (rdp://pc.example, port 3389 unless given). User and
 // password are a Windows login; "DOMAIN\user" names a domain. Its settings ("extra"):
 //   width, height  the size of the remote desktop; 1920 x 1080 when empty
+//   clipboard      which way copied text goes: "send" (to the remote desktop; the default),
+//                  "receive", "both" or "off"
 //
 // One monitor. FreeRDP works on a thread of its own, which draws into a buffer in memory; the
 // pictures come from there, and keys and mouse go to it through a queue. Keys are sent as
@@ -38,6 +40,7 @@ public:
 	void sendMouseButton(MouseButton button, bool down) override;
 	void sendMouseWheel(int dx, int dy) override;
 	void pasteText(const QString &text) override;
+	void setClipboardText(const QString &text) override;
 
 private:
 	friend struct RdpLink;
@@ -45,6 +48,7 @@ private:
 
 	std::shared_ptr<RdpLink> m_link; // shared with the FreeRDP thread, which outlives a close()
 	bool m_videoWanted = false;
+	QString m_clipboardText; // this computer's, for the next connection too
 };
 
 } // namespace kvmux

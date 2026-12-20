@@ -20,6 +20,7 @@ void Device::sendMouseButton(MouseButton, bool) {}
 void Device::sendMouseWheel(int, int) {}
 void Device::pasteText(const QString &) {}
 void Device::selectPort(const QString &) {}
+void Device::setClipboardText(const QString &) {}
 MediaState Device::mediaState() const { return {}; }
 void Device::refreshMedia() {}
 void Device::insertMedia(const QString &, bool, bool) {}

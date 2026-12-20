@@ -20,6 +20,7 @@
 #include <thread>
 
 #include <freerdp/client.h>
+#include <freerdp/client/cliprdr.h>
 #include <freerdp/client/cmdline.h>
 #include <freerdp/freerdp.h>
 #include <freerdp/codec/color.h>
@@ -36,6 +37,9 @@ Q_LOGGING_CATEGORY(lcRdp, "kvmux.rdp")
 namespace kvmux {
 
 namespace {
+
+// The clipboard format for text: UTF-16, ended by a zero (Windows' CF_UNICODETEXT).
+constexpr UINT32 kUnicodeText = 13;
 
 // At most this often a picture goes to the device's thread, in milliseconds.
 constexpr int kFrameInterval = 15;
@@ -93,6 +97,8 @@ struct RdpLink : std::enable_shared_from_this<RdpLink> {
 	std::atomic<bool> videoWanted{false};
 	std::atomic<bool> framePending{false}; // a picture is on its way to the device's thread
 	std::atomic<bool> refresh{false};      // the device wants the picture as it is now
+	QString clipboardText;                 // this computer's, under the mutex
+	std::atomic<bool> clipboardChanged{false};
 
 	// The thread's own.
 	bool certificateRefused = false;
@@ -100,6 +106,8 @@ struct RdpLink : std::enable_shared_from_this<RdpLink> {
 	bool dirty = false;
 	QElapsedTimer sinceFrame;
 	quint16 mouseX = 0, mouseY = 0;
+	bool clipboardSends = true, clipboardReceives = false; // from the device's settings
+	CliprdrClientContext *clipboard = nullptr;             // once the server is ready for it
 
 	static RdpLink *of(rdpContext *context) { return reinterpret_cast<RdpContext *>(context)->link; }
 
@@ -138,6 +146,10 @@ struct RdpLink : std::enable_shared_from_this<RdpLink> {
 	QString connectError(rdpContext *context) const;
 	void applyInputs(rdpContext *context);
 	void sendFrame(rdpContext *context);
+	void offerClipboard();
+
+	static void channelConnected(void *context, const ChannelConnectedEventArgs *e);
+	static void channelDisconnected(void *context, const ChannelDisconnectedEventArgs *e);
 
 	static BOOL clientNew(freerdp *instance, rdpContext *context);
 	static BOOL preConnect(freerdp *instance);
@@ -168,8 +180,8 @@ BOOL RdpLink::preConnect(freerdp *instance)
 {
 	// FreeRDP's own handlers set up the channels it knows, among them the graphics pipeline,
 	// which draws into the same buffer.
-	PubSub_SubscribeChannelConnected(instance->context->pubSub, freerdp_client_OnChannelConnectedEventHandler);
-	PubSub_SubscribeChannelDisconnected(instance->context->pubSub, freerdp_client_OnChannelDisconnectedEventHandler);
+	PubSub_SubscribeChannelConnected(instance->context->pubSub, channelConnected);
+	PubSub_SubscribeChannelDisconnected(instance->context->pubSub, channelDisconnected);
 	return TRUE;
 }
 
@@ -218,9 +230,119 @@ BOOL RdpLink::postConnect(freerdp *instance)
 
 void RdpLink::postDisconnect(freerdp *instance)
 {
-	PubSub_UnsubscribeChannelConnected(instance->context->pubSub, freerdp_client_OnChannelConnectedEventHandler);
-	PubSub_UnsubscribeChannelDisconnected(instance->context->pubSub, freerdp_client_OnChannelDisconnectedEventHandler);
+	PubSub_UnsubscribeChannelConnected(instance->context->pubSub, channelConnected);
+	PubSub_UnsubscribeChannelDisconnected(instance->context->pubSub, channelDisconnected);
 	gdi_free(instance);
+}
+
+// The clipboard channel. Text only: each side tells the other when it has new text (a format
+// list), and the text itself crosses when the other side asks for it. Windows asks when
+// something is pasted; this side asks at once, so that this computer's clipboard has the text.
+void RdpLink::channelConnected(void *context, const ChannelConnectedEventArgs *e)
+{
+	if (strcmp(e->name, CLIPRDR_SVC_CHANNEL_NAME) != 0) {
+		freerdp_client_OnChannelConnectedEventHandler(context, e);
+		return;
+	}
+	auto *clip = static_cast<CliprdrClientContext *>(e->pInterface);
+	clip->custom = of(static_cast<rdpContext *>(context));
+	clip->ServerCapabilities = [](CliprdrClientContext *, const CLIPRDR_CAPABILITIES *) -> UINT { return CHANNEL_RC_OK; };
+	clip->MonitorReady = [](CliprdrClientContext *clip, const CLIPRDR_MONITOR_READY *) -> UINT {
+		auto *link = static_cast<RdpLink *>(clip->custom);
+		CLIPRDR_GENERAL_CAPABILITY_SET general = {};
+		general.capabilitySetType = CB_CAPSTYPE_GENERAL;
+		general.capabilitySetLength = 12;
+		general.version = CB_CAPS_VERSION_2;
+		general.generalFlags = CB_USE_LONG_FORMAT_NAMES;
+		CLIPRDR_CAPABILITIES capabilities = {};
+		capabilities.cCapabilitiesSets = 1;
+		capabilities.capabilitySets = reinterpret_cast<CLIPRDR_CAPABILITY_SET *>(&general);
+		if (const UINT error = clip->ClientCapabilities(clip, &capabilities))
+			return error;
+		link->clipboard = clip;
+		link->offerClipboard();
+		return CHANNEL_RC_OK;
+	};
+	clip->ServerFormatList = [](CliprdrClientContext *clip, const CLIPRDR_FORMAT_LIST *list) -> UINT {
+		auto *link = static_cast<RdpLink *>(clip->custom);
+		CLIPRDR_FORMAT_LIST_RESPONSE answer = {};
+		answer.common.msgType = CB_FORMAT_LIST_RESPONSE;
+		answer.common.msgFlags = CB_RESPONSE_OK;
+		if (const UINT error = clip->ClientFormatListResponse(clip, &answer))
+			return error;
+		if (!link->clipboardReceives)
+			return CHANNEL_RC_OK;
+		for (UINT32 i = 0; i < list->numFormats; ++i) {
+			if (list->formats[i].formatId != kUnicodeText)
+				continue;
+			CLIPRDR_FORMAT_DATA_REQUEST request = {};
+			request.common.msgType = CB_FORMAT_DATA_REQUEST;
+			request.common.dataLen = 4;
+			request.requestedFormatId = kUnicodeText;
+			return clip->ClientFormatDataRequest(clip, &request);
+		}
+		return CHANNEL_RC_OK;
+	};
+	clip->ServerFormatListResponse = [](CliprdrClientContext *, const CLIPRDR_FORMAT_LIST_RESPONSE *) -> UINT { return CHANNEL_RC_OK; };
+	clip->ServerFormatDataResponse = [](CliprdrClientContext *clip, const CLIPRDR_FORMAT_DATA_RESPONSE *response) -> UINT {
+		auto *link = static_cast<RdpLink *>(clip->custom);
+		if (!link->clipboardReceives || response->common.msgFlags != CB_RESPONSE_OK || !response->requestedFormatData)
+			return CHANNEL_RC_OK;
+		QString text = QString::fromUtf16(reinterpret_cast<const char16_t *>(response->requestedFormatData), qsizetype(response->common.dataLen / 2));
+		if (const qsizetype end = text.indexOf(QChar(u'\0')); end >= 0)
+			text.truncate(end);
+		text.replace(QLatin1String("\r\n"), QLatin1String("\n"));
+		link->post([text](RdpDevice *device) { emit device->clipboardTextReceived(text); });
+		return CHANNEL_RC_OK;
+	};
+	clip->ServerFormatDataRequest = [](CliprdrClientContext *clip, const CLIPRDR_FORMAT_DATA_REQUEST *request) -> UINT {
+		auto *link = static_cast<RdpLink *>(clip->custom);
+		QString text;
+		if (link->clipboardSends && request->requestedFormatId == kUnicodeText) {
+			std::lock_guard lock(link->mutex);
+			text = link->clipboardText;
+		}
+		CLIPRDR_FORMAT_DATA_RESPONSE answer = {};
+		answer.common.msgType = CB_FORMAT_DATA_RESPONSE;
+		if (text.isEmpty()) {
+			answer.common.msgFlags = CB_RESPONSE_FAIL;
+			return clip->ClientFormatDataResponse(clip, &answer);
+		}
+		// Windows' line ends, and the zero at the end.
+		text.replace(QLatin1String("\r\n"), QLatin1String("\n")).replace(QLatin1String("\n"), QLatin1String("\r\n"));
+		answer.common.msgFlags = CB_RESPONSE_OK;
+		answer.common.dataLen = UINT32((text.size() + 1) * 2);
+		answer.requestedFormatData = reinterpret_cast<const BYTE *>(text.utf16());
+		return clip->ClientFormatDataResponse(clip, &answer);
+	};
+}
+
+void RdpLink::channelDisconnected(void *context, const ChannelDisconnectedEventArgs *e)
+{
+	if (strcmp(e->name, CLIPRDR_SVC_CHANNEL_NAME) != 0) {
+		freerdp_client_OnChannelDisconnectedEventHandler(context, e);
+		return;
+	}
+	of(static_cast<rdpContext *>(context))->clipboard = nullptr;
+}
+
+// Tells the server what this computer's clipboard has for it: text, or nothing.
+void RdpLink::offerClipboard()
+{
+	if (!clipboard)
+		return;
+	bool hasText = false;
+	if (clipboardSends) {
+		std::lock_guard lock(mutex);
+		hasText = !clipboardText.isEmpty();
+	}
+	CLIPRDR_FORMAT text = {};
+	text.formatId = kUnicodeText;
+	CLIPRDR_FORMAT_LIST list = {};
+	list.common.msgType = CB_FORMAT_LIST;
+	list.numFormats = hasText ? 1 : 0;
+	list.formats = hasText ? &text : nullptr;
+	clipboard->ClientFormatList(clipboard, &list);
 }
 
 BOOL RdpLink::beginPaint(rdpContext *context)
@@ -320,7 +442,10 @@ bool RdpLink::configure(rdpSettings *settings)
 	ok = ok && freerdp_settings_set_uint32(settings, FreeRDP_ColorDepth, 32);
 	ok = ok && freerdp_settings_set_bool(settings, FreeRDP_SoftwareGdi, TRUE);
 	ok = ok && freerdp_settings_set_bool(settings, FreeRDP_SupportGraphicsPipeline, TRUE);
-	ok = ok && freerdp_settings_set_bool(settings, FreeRDP_RedirectClipboard, FALSE);
+	const QString sharing = config.extra.value(QStringLiteral("clipboard")).toString().trimmed().toLower();
+	clipboardSends = sharing.isEmpty() || sharing == QLatin1String("send") || sharing == QLatin1String("both");
+	clipboardReceives = sharing == QLatin1String("receive") || sharing == QLatin1String("both");
+	ok = ok && freerdp_settings_set_bool(settings, FreeRDP_RedirectClipboard, clipboardSends || clipboardReceives ? TRUE : FALSE);
 	ok = ok && freerdp_settings_set_bool(settings, FreeRDP_AudioPlayback, FALSE);
 	ok = ok && freerdp_settings_set_bool(settings, FreeRDP_CertificateCallbackPreferPEM, TRUE);
 	ok = ok && freerdp_settings_set_bool(settings, FreeRDP_IgnoreCertificate, config.verifyTls ? FALSE : TRUE);
@@ -461,6 +586,8 @@ void RdpLink::run()
 			if (refresh.exchange(false) && painted)
 				dirty = true;
 			applyInputs(made);
+			if (clipboardChanged.exchange(false))
+				offerClipboard();
 			if (!freerdp_check_event_handles(made))
 				break;
 			if (dirty && videoWanted && sinceFrame.elapsed() >= kFrameInterval)
@@ -495,7 +622,7 @@ RdpDevice::~RdpDevice()
 
 Capabilities RdpDevice::capabilities() const
 {
-	return Capability::Video | Capability::Keyboard | Capability::MouseAbsolute | Capability::PasteText;
+	return Capability::Video | Capability::Keyboard | Capability::MouseAbsolute | Capability::PasteText | Capability::Clipboard;
 }
 
 void RdpDevice::open()
@@ -511,6 +638,7 @@ void RdpDevice::open()
 	m_link->config = config();
 	m_link->device = this;
 	m_link->videoWanted = m_videoWanted;
+	m_link->clipboardText = m_clipboardText;
 	setState(State::Connecting, tr("Connecting"));
 	std::thread([link = m_link] { link->run(); }).detach();
 }
@@ -615,6 +743,21 @@ void RdpDevice::sendMouseWheel(int dx, int dy)
 }
 
 // As Unicode characters, which Windows takes whatever the session's keyboard layout is.
+void RdpDevice::setClipboardText(const QString &text)
+{
+	m_clipboardText = text;
+	if (!m_link)
+		return;
+	{
+		std::lock_guard lock(m_link->mutex);
+		if (m_link->clipboardText == text)
+			return;
+		m_link->clipboardText = text;
+	}
+	m_link->clipboardChanged = true;
+	SetEvent(m_link->wake);
+}
+
 void RdpDevice::pasteText(const QString &text)
 {
 	if (state() != State::Connected)

@@ -52,6 +52,12 @@ public:
 	virtual void pasteText(const QString &text);
 	virtual void selectPort(const QString &portId);
 
+	// Clipboard sharing (Capability::Clipboard). A front end tells the device what this
+	// computer's clipboard holds; the machine gets it when something is pasted there. What is
+	// copied on the machine comes in clipboardTextReceived(). The device's own settings say
+	// which directions are open; a closed one does nothing.
+	virtual void setClipboardText(const QString &text);
+
 	// Virtual media (Capability::VirtualMedia). Every call returns at once; mediaChanged() tells
 	// each new state, and mediaFailed() what the device refused. While a change is on its way,
 	// mediaState().working is set.
@@ -78,6 +84,7 @@ signals:
 	void videoFrame(const kvmux::VideoFrame &frame);
 	void videoReset(); // the stream starts anew (a new resolution, a new source)
 	void portsChanged();
+	void clipboardTextReceived(const QString &text);
 	void mediaChanged();
 	void mediaFailed(const QString &message);
 	// From a device whose picture has no mouse pointer in it (a remote desktop, which sends the

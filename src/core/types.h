@@ -44,6 +44,7 @@ enum class Capability {
 	PasteText = 1 << 4,
 	PortSwitch = 1 << 5,
 	Power = 1 << 6,
+	Clipboard = 1 << 8,    // the machine's clipboard can be shared with this computer's
 	VirtualMedia = 1 << 7, // a drive the device shows to the machine, from image files it stores
 };
 Q_DECLARE_FLAGS(Capabilities, Capability)

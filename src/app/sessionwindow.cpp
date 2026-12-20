@@ -63,6 +63,26 @@ SessionWindow::SessionWindow(Session *session, QWidget *parent)
 	// Queued: the question must not open in the middle of the failing connection.
 	connect(device, &Device::certificateRejected, this, &SessionWindow::askAboutCertificate, Qt::QueuedConnection);
 
+	if (device->capabilities().testFlag(Capability::Clipboard)) {
+		// The device hears of this computer's clipboard only while this window is the active
+		// one: what is copied elsewhere meanwhile stays here. The device's settings decide
+		// which directions are open at all.
+		QClipboard *clipboard = QGuiApplication::clipboard();
+		const auto offer = [this, clipboard] {
+			if (!isActiveWindow())
+				return;
+			const QString text = clipboard->text();
+			if (text != m_clipboardFromDevice) // not back to where it came from
+				m_device->setClipboardText(text);
+		};
+		connect(clipboard, &QClipboard::dataChanged, this, offer);
+		connect(qGuiApp, &QGuiApplication::focusWindowChanged, this, offer);
+		connect(device, &Device::clipboardTextReceived, this, [this, clipboard](const QString &text) {
+			m_clipboardFromDevice = text;
+			clipboard->setText(text);
+		});
+	}
+
 	auto *timer = new QTimer(this);
 	timer->setInterval(1000);
 	connect(timer, &QTimer::timeout, this, &SessionWindow::updateStatus);

@@ -11,7 +11,7 @@ the built-in MCP server. Actions (HTTP calls, scripts) are still to come.
 | GL.iNet Comet (GLKVM firmware) | `glkvm` | H.264 or H.265, whichever the device is set to. The setting `video` (`h264` or `h265`) changes the device to that, for all its users. |
 | Proxmox VE guest console | `proxmox` | The console of one VM or container (VNC through the Proxmox API). Log in with a user such as `root@pam`, or with an API token: `user@realm!token` as the user and the token's secret as the password. Pasted text is typed with a US keyboard layout. Leave the VM ID empty to save the whole server: Connect then lists the guests that login can see, and each one you pick opens in a window of its own. |
 | VNC server | `vnc` | Any VNC server over TCP: `vnc://host`, port 5900 unless given. Log in with the VNC password, or with none. A server that offers encryption with a certificate (VeNCrypt's X509 kinds, as TigerVNC and QEMU have) is used encrypted, and may ask for a user name too; any other connection is not encrypted. Not yet: the login of macOS Screen Sharing (its "VNC viewers may control screen with password" option works), anonymous TLS, RealVNC's own encryption. Pasted text goes as characters, whatever the server's keyboard layout. |
-| Windows Remote Desktop (RDP) | `rdp` | A Windows machine's own remote desktop: a login session, not the machine's screen, so nothing before Windows runs. One monitor; the settings `width` and `height` give its size (1920 x 1080 when left out). Log in with a Windows user; `DOMAIN\user` for a domain account. The mouse pointer is not part of the picture: the window shows it as its own pointer, and pictures taken by the CLI or an agent have none. In builds with FreeRDP only (see Build). |
+| Windows Remote Desktop (RDP) | `rdp` | A Windows machine's own remote desktop: a login session, not the machine's screen, so nothing before Windows runs. One monitor; the settings `width` and `height` give its size (1920 x 1080 when left out). Log in with a Windows user; `DOMAIN\user` for a domain account. The mouse pointer is not part of the picture: the window shows it as its own pointer, and pictures taken by the CLI or an agent have none. Copied text is shared through the clipboard: the setting `clipboard` is `send` (from this computer to the remote desktop; the default), `receive`, `both` or `off`. Text only; this computer's clipboard is told to the remote desktop only while its window is the active one. In builds with FreeRDP only (see Build). |
 
 ## Layout
 
@@ -174,6 +174,10 @@ newest picture either way.
 
 A device that can show image files to the machine as a drive reports `Capability::VirtualMedia`
 and implements the media calls (`mediaState`, `insertMedia`, `uploadMedia` and the rest).
+
+A device that shares the machine's clipboard reports `Capability::Clipboard`: the window tells
+it this computer's text with `setClipboardText`, and it sends the machine's with
+`clipboardTextReceived`.
 
 A device whose picture has no mouse pointer in it sends the pointer's shape with
 `pointerShapeChanged`; the window then shows that as its own pointer.

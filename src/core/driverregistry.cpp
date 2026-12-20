@@ -66,7 +66,8 @@ void registerBuiltinDrivers()
 		QStringLiteral("rdp://pc.example"), QString(),
 		QStringLiteral("A Windows login; DOMAIN\\user for a domain account"),
 		{{QStringLiteral("width"), QStringLiteral("Width"), QStringLiteral("Of the remote desktop, in pixels; 1920 when empty")},
-		 {QStringLiteral("height"), QStringLiteral("Height"), QStringLiteral("1080 when empty")}}});
+		 {QStringLiteral("height"), QStringLiteral("Height"), QStringLiteral("1080 when empty")},
+		 {QStringLiteral("clipboard"), QStringLiteral("Clipboard"), QStringLiteral("send (when empty), receive, both or off")}}});
 #endif
 }
 

@@ -42,6 +42,7 @@ private:
 
 	QPointer<kvmux::Session> m_session;
 	kvmux::Device *m_device = nullptr;
+	QString m_clipboardFromDevice; // the text the device's machine copied last
 	kvmux::VideoFeed *m_feed = nullptr;
 	ControlBanner *m_banner = nullptr;
 	QAction *m_giveControl = nullptr;
