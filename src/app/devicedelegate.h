@@ -13,6 +13,7 @@ public:
 		DetailRole, // address and kind
 		StateRole,  // a State
 		StateTextRole,
+		ThumbRole, // a QImage: the screen of an open device, small; null: none
 	};
 	enum State { Idle, Connecting, Connected, Failed, Agent, Hint };
 

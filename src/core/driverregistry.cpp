@@ -48,7 +48,9 @@ void registerBuiltinDrivers()
 		[](const DeviceConfig &config, QObject *parent) -> Device * { return new GlkvmDevice(config, parent); },
 		QStringLiteral("https://192.168.1.50"), QStringLiteral("admin"), {},
 		{{QStringLiteral("video"), QStringLiteral("Video format"),
-			QStringLiteral("h264 or h265 sets the device to it, for all its users. Empty: as the device is set")}}});
+			QStringLiteral("H.264 or H.265 sets the device to it, for all its users"),
+			{{QString(), QStringLiteral("As the device is set")}, {QStringLiteral("h264"), QStringLiteral("H.264")},
+			 {QStringLiteral("h265"), QStringLiteral("H.265")}}}}});
 	DriverRegistry::instance().add({QStringLiteral("proxmox"), QStringLiteral("Proxmox VE console"),
 		[](const DeviceConfig &config, QObject *parent) -> Device * { return new ProxmoxDevice(config, parent); },
 		QStringLiteral("https://pve.example:8006"), QStringLiteral("root@pam"),
@@ -67,8 +69,11 @@ void registerBuiltinDrivers()
 		QStringLiteral("A Windows login; DOMAIN\\user for a domain account"),
 		{{QStringLiteral("width"), QStringLiteral("Width"), QStringLiteral("Of the remote desktop, in pixels; 1920 when empty")},
 		 {QStringLiteral("height"), QStringLiteral("Height"), QStringLiteral("1080 when empty")},
-		 {QStringLiteral("clipboard"), QStringLiteral("Clipboard"), QStringLiteral("send (when empty), receive, both or off")},
-		 {QStringLiteral("clipboard_images"), QStringLiteral("Clipboard pictures"), QStringLiteral("no (when empty): text only. yes: pictures too")}}});
+		 {QStringLiteral("clipboard"), QStringLiteral("Clipboard"), QStringLiteral("Which way copied things cross"),
+			{{QString(), QStringLiteral("From this computer to the remote desktop")}, {QStringLiteral("receive"), QStringLiteral("From the remote desktop to this computer")},
+			 {QStringLiteral("both"), QStringLiteral("Both ways")}, {QStringLiteral("off"), QStringLiteral("Not shared")}}},
+		 {QStringLiteral("clipboard_images"), QStringLiteral("It shares"), QStringLiteral("What crosses through the clipboard"),
+			{{QString(), QStringLiteral("Text")}, {QStringLiteral("yes"), QStringLiteral("Text and pictures")}}}}});
 #endif
 }
 

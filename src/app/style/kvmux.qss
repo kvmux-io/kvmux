@@ -30,6 +30,10 @@ QPushButton:default, QPushButton#primary {
 QPushButton:default:hover, QPushButton#primary:hover { background: @accentHover; border-color: @accentHover; }
 QPushButton:default:disabled, QPushButton#primary:disabled { background: @raised; color: @faint; border-color: @border; }
 QPushButton#danger:hover { background: @danger; border-color: @danger; color: white; }
+QPushButton[role="danger"]:hover { background: @danger; border-color: @danger; color: white; }
+QPushButton[role="primary"] { background: @accent; color: @onAccent; border: 1px solid @accent; font-weight: 600; }
+QPushButton[role="primary"]:hover { background: @accentHover; border-color: @accentHover; }
+QPushButton[role="primary"]:disabled { background: @raised; color: @faint; border-color: @border; }
 QToolButton::menu-indicator { image: none; }
 
 /* Fields */
@@ -44,11 +48,29 @@ QComboBox QAbstractItemView {
 	background: @surface; border: 1px solid @border; border-radius: 8px; padding: 4px; outline: none;
 	selection-background-color: @accent; selection-color: @onAccent;
 }
+QComboBox::down-arrow { image: url(:/style/arrow-down.png); width: 10px; height: 6px; margin-right: 8px; }
+QPlainTextEdit, QTextEdit {
+	background: @surface; border: 1px solid @border; border-radius: 7px; padding: 4px 6px;
+	selection-background-color: @accent; selection-color: @onAccent;
+}
+QPlainTextEdit:focus, QTextEdit:focus { border-color: @accent; }
+
+/* Lists in dialogs */
+QListWidget { background: @surface; border: 1px solid @border; border-radius: 8px; padding: 4px; outline: none; }
+QListWidget::item { padding: 6px 8px; border-radius: 6px; }
+QListWidget::item:hover { background: @raised; }
+QListWidget::item:selected { background: @accent; color: @onAccent; }
+QListWidget::item:disabled { color: @faint; }
+
+QProgressBar { background: @surface; border: 1px solid @border; border-radius: 7px; text-align: center; min-height: 18px; }
+QProgressBar::chunk { background: @accent; border-radius: 6px; }
+
 QLabel#hint, QLabel#subtitle { color: @secondary; }
 QLabel#title { font-weight: 600; }
 
 /* The device list: the rows are painted by DeviceDelegate */
-QListWidget#deviceList { background: transparent; border: none; outline: none; }
+QListWidget#deviceList { background: transparent; border: none; outline: none; padding: 0; }
+QListWidget#deviceList::item, QListWidget#deviceList::item:hover, QListWidget#deviceList::item:selected { background: transparent; padding: 0; }
 
 /* Status bars */
 QStatusBar { background: @window; border-top: 1px solid @border; color: @secondary; }

@@ -32,5 +32,5 @@ endif()
 # The shaders, baked ahead: see shaders/README.md.
 qt_add_resources(kvmux "shaders" PREFIX "/shaders" BASE shaders
 	FILES shaders/picture.vert.qsb shaders/picture.frag.qsb)
-qt_add_resources(kvmux "style" PREFIX "/style" BASE style FILES style/kvmux.qss)
+qt_add_resources(kvmux "style" PREFIX "/style" BASE style FILES style/kvmux.qss style/arrow-down.png)
 kvmux_deploy_runtime(kvmux)

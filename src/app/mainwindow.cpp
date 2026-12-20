@@ -90,6 +90,11 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent)
 	buildViewMenu();
 	buildAgentsMenu();
 	refresh();
+	// The screens of the open devices, in their rows, now and then.
+	auto *thumbs = new QTimer(this);
+	thumbs->setInterval(3000);
+	connect(thumbs, &QTimer::timeout, this, &MainWindow::updateThumbnails);
+	thumbs->start();
 }
 
 void MainWindow::refresh()
@@ -128,6 +133,7 @@ void MainWindow::refresh()
 		if (config.id == selected)
 			m_list->setCurrentItem(item);
 	}
+	updateThumbnails();
 	const int count = int(m_store.devices().size());
 	m_subtitle->setText(count ? tr("%n saved", nullptr, count) : tr("None yet"));
 	if (m_list->count() == 0) {
@@ -150,6 +156,28 @@ void MainWindow::updateActions()
 	m_connect->setEnabled(any);
 	m_edit->setEnabled(any);
 	m_remove->setEnabled(any);
+}
+
+void MainWindow::updateThumbnails()
+{
+	if (isMinimized() || !isVisible())
+		return; // nobody sees them
+	for (int row = 0; row < m_list->count(); ++row) {
+		QListWidgetItem *item = m_list->item(row);
+		const QString id = item->data(DeviceDelegate::IdRole).toString();
+		// A device with several machines shows the first one that is open.
+		Session *session = m_manager.session(id);
+		if (!session && !id.isEmpty() && !m_manager.portSessions(id).isEmpty())
+			session = m_manager.portSessions(id).first();
+		QImage thumb;
+		if (session && session->device()->state() == Device::State::Connected) {
+			const VideoFrame frame = session->feed()->latestFrame();
+			if (frame.isValid())
+				thumb = frame.toImage().scaled(QSize(240, 135), Qt::KeepAspectRatio, Qt::SmoothTransformation);
+		}
+		if (thumb.isNull() != item->data(DeviceDelegate::ThumbRole).value<QImage>().isNull() || !thumb.isNull())
+			item->setData(DeviceDelegate::ThumbRole, thumb);
+	}
 }
 
 void MainWindow::addDevice()

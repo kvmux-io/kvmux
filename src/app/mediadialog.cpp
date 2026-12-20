@@ -43,6 +43,7 @@ MediaDialog::MediaDialog(Device *device, QWidget *parent) : QDialog(parent), m_d
 	auto *actions = new QHBoxLayout;
 	m_insert = new QPushButton(tr("Mount Image as CD"), this);
 	m_insert->setObjectName(QStringLiteral("mediaInsert"));
+	m_insert->setProperty("role", "primary");
 	m_insert->setToolTip(tr("The machine gets the selected image as a CD."));
 	m_share = new QPushButton(tr("Share Files as USB Drive"), this);
 	m_share->setObjectName(QStringLiteral("mediaShare"));

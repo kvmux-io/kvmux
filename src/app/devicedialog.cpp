@@ -109,17 +109,32 @@ void DeviceDialog::driverChanged()
 	// What was typed survives a change of type and back.
 	QHash<QString, QString> typed;
 	for (auto field = m_fields.cbegin(); field != m_fields.cend(); ++field) {
-		typed.insert(field.key(), field.value()->text());
+		typed.insert(field.key(), fieldValue(field.value()));
 		m_form->removeRow(field.value());
 	}
 	m_fields.clear();
 	int row = m_form->rowCount() - 2; // before the actions and the buttons
 	for (const DriverRegistry::Field &field : driver->fields) {
-		auto *edit = new QLineEdit(typed.value(field.key, m_config.extra.value(field.key).toString()), this);
-		edit->setObjectName(QStringLiteral("deviceSetting_") + field.key);
-		edit->setPlaceholderText(field.hint);
-		m_form->insertRow(row++, field.label, edit);
-		m_fields.insert(field.key, edit);
+		const QString value = typed.value(field.key, m_config.extra.value(field.key).toString());
+		QWidget *input;
+		if (field.choices.isEmpty()) {
+			auto *edit = new QLineEdit(value, this);
+			edit->setPlaceholderText(field.hint);
+			input = edit;
+		} else {
+			auto *choice = new QComboBox(this);
+			for (const auto &[choiceValue, title] : field.choices)
+				choice->addItem(title, choiceValue);
+			// A value from a file written by hand that is none of them stays what it is.
+			if (choice->findData(value) < 0)
+				choice->addItem(value, value);
+			choice->setCurrentIndex(choice->findData(value));
+			choice->setToolTip(field.hint);
+			input = choice;
+		}
+		input->setObjectName(QStringLiteral("deviceSetting_") + field.key);
+		m_form->insertRow(row++, field.label, input);
+		m_fields.insert(field.key, input);
 	}
 	adjustSize();
 }
@@ -144,10 +159,19 @@ void DeviceDialog::accept()
 	m_config.user = m_user->text().trimmed();
 	m_config.extra.clear();
 	for (auto field = m_fields.cbegin(); field != m_fields.cend(); ++field) {
-		if (!field.value()->text().trimmed().isEmpty())
-			m_config.extra.insert(field.key(), field.value()->text().trimmed());
+		if (const QString value = fieldValue(field.value()); !value.isEmpty())
+			m_config.extra.insert(field.key(), value);
 	}
 	QDialog::accept();
+}
+
+QString DeviceDialog::fieldValue(const QWidget *field)
+{
+	if (const auto *choice = qobject_cast<const QComboBox *>(field))
+		return choice->currentData().toString();
+	if (const auto *edit = qobject_cast<const QLineEdit *>(field))
+		return edit->text().trimmed();
+	return {};
 }
 
 void DeviceDialog::showActionCount()

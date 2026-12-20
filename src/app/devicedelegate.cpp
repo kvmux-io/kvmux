@@ -3,6 +3,7 @@
 #include "theme.h"
 
 #include <QPainter>
+#include <QPainterPath>
 
 void DeviceDelegate::paint(QPainter *painter, const QStyleOptionViewItem &option, const QModelIndex &index) const
 {
@@ -39,7 +40,25 @@ void DeviceDelegate::paint(QPainter *painter, const QStyleOptionViewItem &option
 	painter->setBrush(dot);
 	painter->drawEllipse(dotCentre, 5, 5);
 
-	const QRectF text = card.adjusted(42, 9, -14, -9);
+	QRectF text = card.adjusted(42, 9, -14, -9);
+	// On the far right, the screen of a device that is open.
+	if (const QImage thumb = index.data(ThumbRole).value<QImage>(); !thumb.isNull()) {
+		const qreal height = card.height() - 16;
+		const QRectF frame(card.right() - 8 - height * 16 / 9, card.top() + 8, height * 16 / 9, height);
+		QSizeF fitted = QSizeF(thumb.size()).scaled(frame.size(), Qt::KeepAspectRatio);
+		const QRectF picture(frame.center().x() - fitted.width() / 2, frame.center().y() - fitted.height() / 2, fitted.width(), fitted.height());
+		QPainterPath clip;
+		clip.addRoundedRect(picture, 5, 5);
+		painter->save();
+		painter->setClipPath(clip);
+		painter->setRenderHint(QPainter::SmoothPixmapTransform);
+		painter->drawImage(picture, thumb);
+		painter->restore();
+		painter->setPen(QPen(c.border, 1));
+		painter->setBrush(Qt::NoBrush);
+		painter->drawRoundedRect(picture, 5, 5);
+		text.setRight(frame.left() - 12);
+	}
 	QFont nameFont = option.font;
 	nameFont.setPointSizeF(option.font.pointSizeF() + 1.5);
 	nameFont.setWeight(QFont::DemiBold);

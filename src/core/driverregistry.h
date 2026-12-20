@@ -22,6 +22,9 @@ public:
 		QString key;
 		QString label; // shown to people
 		QString hint;  // an example, or what an empty field means
+		// For a setting with a fixed set of values: each value and what a person reads for
+		// it. The first is the one an empty setting means; it is saved as empty.
+		QList<QPair<QString, QString>> choices;
 	};
 
 	struct Driver {

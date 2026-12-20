@@ -26,6 +26,7 @@ public:
 
 private:
 	void refresh();
+	void updateThumbnails();
 	QString selectedId() const;
 	void addDevice();
 	void editDevice();
