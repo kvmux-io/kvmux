@@ -46,7 +46,13 @@ private:
 	static Result text(const QString &message, bool isError = false);
 	void call(const QString &tool, const QJsonObject &arguments, Done done);
 	// The session on the device the arguments name, connected (and with a picture, if wanted).
+	// For a device with several machines behind it, arguments name one in "port".
 	void withSession(const QJsonObject &arguments, bool needPicture, bool needControl, WithSession then);
+	// The same on a known device: the saved one (no port), or one of its machines.
+	void openSession(const QString &deviceId, const QString &portId, const QString &portName, const QJsonObject &arguments,
+		bool needPicture, bool needControl, WithSession then);
+	// True for a saved device that leaves open which of its machines to show.
+	static bool choosesPort(const DeviceConfig &config);
 	void whenReady(Session *session, bool needPicture, std::function<void(const QString &error)> then);
 	QJsonObject describe(const DeviceConfig &config) const;
 
@@ -54,6 +60,8 @@ private:
 	void screenshot(Session *session, const QJsonObject &arguments, Done done);
 	void mouse(const QString &tool, Session *session, const QJsonObject &arguments, Done done);
 	void keys(Session *session, const QJsonObject &arguments, Done done);
+	void listPorts(Session *session, Done done);
+	void media(const QString &tool, Session *session, const QJsonObject &arguments, Done done);
 
 	SessionManager *m_sessions = nullptr;
 	bool m_viewByDefault = false;

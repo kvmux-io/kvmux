@@ -1,5 +1,6 @@
 #include "core/mcp/mcpserver.h"
 
+#include "core/driverregistry.h"
 #include "core/keymap.h"
 
 #include <QBuffer>
@@ -10,6 +11,7 @@
 #include <QTimer>
 
 #include <memory>
+#include <optional>
 
 namespace kvmux {
 
@@ -22,6 +24,8 @@ const char *const kInstructions =
 	"kvmux controls computers through KVM devices: you see a computer's screen and use its keyboard and mouse, "
 	"as a person at its desk would, also when it shows a boot menu, a login screen or a crash.\n"
 	"- list_devices names the devices. Every other tool takes one of those names and connects by itself.\n"
+	"- Some devices have several computers behind them (a hypervisor and its guests). list_devices marks them; "
+	"list_ports names the computers, and every other tool then takes one of them in \"port\".\n"
 	"- screenshot shows the screen. Coordinates for the mouse tools are pixels of the device's screen; a "
 	"screenshot says how its own pixels relate to them when it is scaled down.\n"
 	"- The input is real. After an input, take a screenshot to see what it did, and allow the computer a moment.\n"
@@ -44,6 +48,8 @@ QJsonObject field(const char *type, const char *description)
 QJsonObject tool(const char *name, const char *description, QJsonObject properties, QStringList required = {})
 {
 	properties.insert(QStringLiteral("device"), field("string", "The device's name, from list_devices."));
+	properties.insert(QStringLiteral("port"), field("string", "Only for a device with several computers behind it: the one "
+		"to use, by its id or name from list_ports."));
 	required.prepend(QStringLiteral("device"));
 	return {{QStringLiteral("name"), QLatin1String(name)},
 		{QStringLiteral("description"), QString::fromUtf8(description)},
@@ -100,6 +106,8 @@ QJsonArray McpServer::tools()
 			{{QStringLiteral("view"), field("boolean", "true: show the person a window on this session, where they can watch "
 				"and take control. false: work in the background. Left out: as the person has set it.")}}),
 		tool("disconnect", "Ends your use of a device. Its session closes unless a person is using it too.", {}),
+		tool("list_ports", "The computers behind a device that has several: id, name, what it is, and whether it can be "
+			"opened now. Pass one of them as \"port\" to the other tools.", {}),
 		tool("screenshot", "A picture of the device's screen as it is now.",
 			{{QStringLiteral("max_width"), field("integer", "Scale the picture down to this width at most (default 1600). "
 				"0: full size.")},
@@ -129,6 +137,14 @@ QJsonArray McpServer::tools()
 			{{QStringLiteral("keys"), field("string", "The combinations.")}}, {QStringLiteral("keys")}),
 		tool("type_text", "Types text on the device, as key presses. For text, not for shortcuts: use key for those.",
 			{{QStringLiteral("text"), field("string", "The text.")}}, {QStringLiteral("text")}),
+		tool("media_status", "Virtual media of a device that has it: which ways it offers (an image file as a CD, its file "
+			"store as a USB flash drive), what the computer sees now, and the files in the device's store.", {}),
+		tool("media_mount_image", "Shows the computer one image file from the device's store as a CD, for example to boot "
+			"an installer. It replaces what the computer saw from this device before.",
+			{{QStringLiteral("image"), field("string", "The file's name, from media_status.")}}, {QStringLiteral("image")}),
+		tool("media_share_files", "Shows the computer the device's whole file store as a USB flash drive, which it can read "
+			"and write. The device cannot list or change its files meanwhile.", {}),
+		tool("media_disconnect", "Takes away the CD or the flash drive the computer sees from this device.", {}),
 	};
 }
 
@@ -192,6 +208,14 @@ QJsonObject McpServer::describe(const DeviceConfig &config) const
 {
 	QJsonObject device{{QStringLiteral("name"), config.name}, {QStringLiteral("kind"), config.driver},
 		{QStringLiteral("address"), config.url.toString()}};
+	if (choosesPort(config)) {
+		device.insert(QStringLiteral("ports"), QStringLiteral("several computers: see list_ports, and pass one as port"));
+		QJsonArray open;
+		for (Session *port : m_sessions->portSessions(config.id))
+			open.append(port->id().section(QLatin1Char('#'), 1));
+		if (!open.isEmpty())
+			device.insert(QStringLiteral("open_ports"), open);
+	}
 	Session *session = m_sessions->session(config.id);
 	device.insert(QStringLiteral("session"), session ? stateName(session->device()->state()) : QStringLiteral("none"));
 	if (!session)
@@ -258,21 +282,67 @@ void McpServer::whenReady(Session *session, bool needPicture, std::function<void
 	timer->start();
 }
 
+bool McpServer::choosesPort(const DeviceConfig &config)
+{
+	const DriverRegistry::Driver *driver = DriverRegistry::instance().driver(config.driver);
+	return driver && !driver->portField.isEmpty() && config.extra.value(driver->portField).toString().isEmpty();
+}
+
 void McpServer::withSession(const QJsonObject &arguments, bool needPicture, bool needControl, WithSession then)
 {
 	const QString name = arguments.value(QLatin1String("device")).toString();
-	QString id;
+	std::optional<DeviceConfig> found;
 	for (const DeviceConfig &config : m_sessions->store()->devices()) {
 		if (config.name.compare(name, Qt::CaseInsensitive) == 0 || config.id == name)
-			id = config.id;
+			found = config;
 	}
-	if (id.isEmpty()) {
+	if (!found) {
 		then(nullptr, QStringLiteral("There is no device named \"%1\". list_devices gives the names.").arg(name));
 		return;
 	}
+	const QString id = found->id;
+	const QString port = arguments.value(QLatin1String("port")).toString();
+	if (!choosesPort(*found)) {
+		if (!port.isEmpty())
+			then(nullptr, QStringLiteral("%1 has one computer behind it: leave port out.").arg(found->name));
+		else
+			openSession(id, {}, {}, arguments, needPicture, needControl, then);
+		return;
+	}
+	if (port.isEmpty()) {
+		then(nullptr, QStringLiteral("%1 has several computers behind it. list_ports names them; pass one as port.").arg(found->name));
+		return;
+	}
+	// The device itself knows its machines: ask it, without a window, then open the one named.
+	QJsonObject quiet = arguments;
+	quiet.insert(QStringLiteral("view"), false);
+	openSession(id, {}, {}, quiet, false, false, [this, id, port, arguments, needPicture, needControl, then](Session *base, const QString &error) {
+		if (!base) {
+			then(nullptr, error);
+			return;
+		}
+		PortInfo chosen;
+		QStringList names;
+		for (const PortInfo &info : base->device()->ports()) {
+			names.append(QStringLiteral("%1 (%2)").arg(info.id, info.name));
+			if (info.id == port || info.name.compare(port, Qt::CaseInsensitive) == 0)
+				chosen = info;
+		}
+		if (chosen.id.isEmpty())
+			then(nullptr, QStringLiteral("%1 has no port \"%2\". It has: %3").arg(base->device()->config().name, port, names.join(QStringLiteral(", "))));
+		else if (!chosen.available)
+			then(nullptr, QStringLiteral("%1 cannot be opened now: %2").arg(chosen.name, chosen.detail));
+		else
+			openSession(id, chosen.id, chosen.name, arguments, needPicture, needControl, then);
+	});
+}
+
+void McpServer::openSession(const QString &deviceId, const QString &portId, const QString &portName, const QJsonObject &arguments,
+	bool needPicture, bool needControl, WithSession then)
+{
 	const bool view = arguments.contains(QLatin1String("view")) ? arguments.value(QLatin1String("view")).toBool() : m_viewByDefault;
 	const bool viewAsked = arguments.contains(QLatin1String("view"));
-	m_sessions->open(id, [this, needPicture, needControl, view, viewAsked, then](Session *session, const QString &error) {
+	m_sessions->open(deviceId, portId, portName, [this, needPicture, needControl, view, viewAsked, then](Session *session, const QString &error) {
 		if (!session) {
 			then(nullptr, error);
 			return;
@@ -301,6 +371,106 @@ void McpServer::withSession(const QJsonObject &arguments, bool needPicture, bool
 	});
 }
 
+void McpServer::listPorts(Session *session, Done done)
+{
+	const QList<PortInfo> ports = session->device()->ports();
+	if (ports.isEmpty()) {
+		done(text(QStringLiteral("%1 has one computer behind it: no port is needed.").arg(session->device()->config().name)));
+		return;
+	}
+	QJsonArray list;
+	for (const PortInfo &info : ports) {
+		QJsonObject port{{QStringLiteral("id"), info.id}, {QStringLiteral("name"), info.name}, {QStringLiteral("available"), info.available}};
+		if (!info.detail.isEmpty())
+			port.insert(QStringLiteral("detail"), info.detail);
+		if (info.active)
+			port.insert(QStringLiteral("active"), true);
+		list.append(port);
+	}
+	done(text(QString::fromUtf8(QJsonDocument(list).toJson(QJsonDocument::Indented))));
+}
+
+void McpServer::media(const QString &tool, Session *session, const QJsonObject &arguments, Done done)
+{
+	Device *device = session->device();
+	if (!device->capabilities().testFlag(Capability::VirtualMedia)) {
+		done(text(QStringLiteral("%1 has no virtual media").arg(device->config().name), true));
+		return;
+	}
+	// The state first, then what was asked, then the state after it.
+	auto *wait = new QObject(this);
+	auto acted = std::make_shared<bool>(tool == QLatin1String("media_status"));
+	auto ended = std::make_shared<bool>(false);
+	const QPointer<Device> target(device);
+	const auto end = [wait, ended, done](const Result &result) {
+		if (*ended)
+			return;
+		*ended = true;
+		wait->deleteLater();
+		done(result);
+	};
+	const auto report = [end](const MediaState &state) {
+		QJsonArray offers, files;
+		if (state.canInsert)
+			offers.append(QStringLiteral("media_mount_image"));
+		if (state.canShare)
+			offers.append(QStringLiteral("media_share_files"));
+		for (const MediaImage &image : state.images)
+			files.append(QJsonObject{{QStringLiteral("name"), image.name}, {QStringLiteral("bytes"), image.size}, {QStringLiteral("complete"), image.complete}});
+		QJsonObject result{{QStringLiteral("offers"), offers},
+			{QStringLiteral("computer_sees"), state.shared ? QStringLiteral("the file store as a USB flash drive")
+				: state.connected ? QStringLiteral("%1 as a CD").arg(state.image) : QStringLiteral("nothing")}};
+		if (state.shared) {
+			result.insert(QStringLiteral("files"), QStringLiteral("with the computer; listed again after media_disconnect"));
+		} else {
+			result.insert(QStringLiteral("files"), files);
+			result.insert(QStringLiteral("free_bytes"), state.storeFree);
+		}
+		end(text(QString::fromUtf8(QJsonDocument(result).toJson(QJsonDocument::Indented))));
+	};
+	connect(device, &Device::mediaFailed, wait, [end](const QString &message) { end(text(message, true)); });
+	connect(device, &Device::mediaChanged, wait, [=] {
+		if (!target)
+			return;
+		const MediaState state = target->mediaState();
+		if (!state.known || state.working)
+			return;
+		if (*acted) {
+			report(state);
+			return;
+		}
+		*acted = true;
+		if (!state.available) {
+			end(text(QStringLiteral("The device offers no virtual drive now"), true));
+		} else if (tool == QLatin1String("media_mount_image")) {
+			const QString image = arguments.value(QLatin1String("image")).toString();
+			bool there = false;
+			for (const MediaImage &known : state.images)
+				there = there || known.name == image;
+			if (!state.canInsert)
+				end(text(QStringLiteral("This device cannot show an image as a CD. media_status says what it offers."), true));
+			else if (state.shared)
+				end(text(QStringLiteral("The computer has the file store now, so the device cannot reach its images: media_disconnect first."), true));
+			else if (!there)
+				end(text(QStringLiteral("The device has no file named \"%1\". media_status lists them.").arg(image), true));
+			else
+				target->insertMedia(image);
+		} else if (tool == QLatin1String("media_share_files")) {
+			if (!state.canShare)
+				end(text(QStringLiteral("This device cannot share its file store. media_status says what it offers."), true));
+			else
+				target->shareMediaStore();
+		} else {
+			target->ejectMedia();
+		}
+		// Nothing to do (it is so already): the state as it is.
+		if (!*ended && !target->mediaState().working)
+			report(target->mediaState());
+	});
+	QTimer::singleShot(60000, wait, [end] { end(text(QStringLiteral("The device did not answer in time"), true)); });
+	device->refreshMedia();
+}
+
 void McpServer::call(const QString &tool, const QJsonObject &arguments, Done done)
 {
 	if (tool == QLatin1String("list_devices")) {
@@ -309,28 +479,66 @@ void McpServer::call(const QString &tool, const QJsonObject &arguments, Done don
 	}
 	if (tool == QLatin1String("disconnect")) {
 		const QString name = arguments.value(QLatin1String("device")).toString();
+		const QString port = arguments.value(QLatin1String("port")).toString();
+		int left = 0;
+		bool stays = false;
 		for (Session *session : m_sessions->sessions()) {
-			if (session->device()->config().name.compare(name, Qt::CaseInsensitive) == 0 && session->agentAttached()) {
-				const bool stays = session->personAttached();
+			// A session on a port is named "device / port" and has the id "device id#port id".
+			const QString sessionName = session->device()->config().name;
+			const bool onPort = session->id().contains(QLatin1Char('#'));
+			const bool named = onPort
+				? sessionName.section(QStringLiteral(" / "), 0, 0).compare(name, Qt::CaseInsensitive) == 0
+					&& (port.isEmpty() || session->id().section(QLatin1Char('#'), 1) == port
+						|| sessionName.section(QStringLiteral(" / "), 1).compare(port, Qt::CaseInsensitive) == 0)
+				: sessionName.compare(name, Qt::CaseInsensitive) == 0;
+			if (named && session->agentAttached()) {
+				++left;
+				stays = stays || session->personAttached();
 				session->setAgentAttached(false);
-				done(text(stays ? QStringLiteral("You left %1. Its session stays open for the person.").arg(name)
-								: QStringLiteral("Disconnected from %1.").arg(name)));
-				return;
 			}
 		}
-		done(text(QStringLiteral("You had no session on \"%1\".").arg(name)));
+		if (left == 0)
+			done(text(QStringLiteral("You had no session on \"%1\".").arg(name)));
+		else
+			done(text(stays ? QStringLiteral("You left %1. A session stays open for the person.").arg(name)
+							: QStringLiteral("Disconnected from %1.").arg(name)));
 		return;
 	}
 
 	static const QStringList inputTools = {QStringLiteral("mouse_move"), QStringLiteral("mouse_click"), QStringLiteral("mouse_drag"),
 		QStringLiteral("mouse_scroll"), QStringLiteral("key"), QStringLiteral("type_text")};
 	const bool isInput = inputTools.contains(tool);
-	if (!isInput && tool != QLatin1String("connect") && tool != QLatin1String("screenshot")) {
+	if (tool == QLatin1String("list_ports")) {
+		// The device itself, not one of its machines.
+		QJsonObject quiet = arguments;
+		quiet.remove(QStringLiteral("port"));
+		quiet.insert(QStringLiteral("view"), false);
+		const QString name = arguments.value(QLatin1String("device")).toString();
+		for (const DeviceConfig &config : m_sessions->store()->devices()) {
+			if (config.name.compare(name, Qt::CaseInsensitive) == 0 || config.id == name) {
+				openSession(config.id, {}, {}, quiet, false, false, [this, done](Session *session, const QString &error) {
+					if (session)
+						listPorts(session, done);
+					else
+						done(text(error, true));
+				});
+				return;
+			}
+		}
+		done(text(QStringLiteral("There is no device named \"%1\". list_devices gives the names.").arg(name), true));
+		return;
+	}
+	const bool isMedia = tool.startsWith(QLatin1String("media_"));
+	static const QStringList mediaTools = {QStringLiteral("media_status"), QStringLiteral("media_mount_image"),
+		QStringLiteral("media_share_files"), QStringLiteral("media_disconnect")};
+	if (!isInput && tool != QLatin1String("connect") && tool != QLatin1String("screenshot") && !mediaTools.contains(tool)) {
 		done(text(QStringLiteral("kvmux has no tool named %1").arg(tool), true));
 		return;
 	}
-	const bool needPicture = tool != QLatin1String("key") && tool != QLatin1String("type_text");
-	withSession(arguments, needPicture, isInput, [this, tool, arguments, done](Session *session, const QString &error) {
+	const bool needPicture = tool != QLatin1String("key") && tool != QLatin1String("type_text") && !isMedia;
+	// A drive that comes or goes changes the computer as input does: it needs control too.
+	const bool needControl = isInput || (isMedia && tool != QLatin1String("media_status"));
+	withSession(arguments, needPicture, needControl, [this, tool, arguments, done](Session *session, const QString &error) {
 		if (!session) {
 			done(text(error, true));
 			return;
@@ -339,6 +547,8 @@ void McpServer::call(const QString &tool, const QJsonObject &arguments, Done don
 			done(text(QString::fromUtf8(QJsonDocument(describe(session->device()->config())).toJson(QJsonDocument::Indented))));
 		} else if (tool == QLatin1String("screenshot")) {
 			screenshot(session, arguments, done);
+		} else if (tool.startsWith(QLatin1String("media_"))) {
+			media(tool, session, arguments, done);
 		} else if (tool == QLatin1String("key")) {
 			keys(session, arguments, done);
 		} else if (tool == QLatin1String("type_text")) {
