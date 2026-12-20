@@ -17,7 +17,10 @@ namespace kvmux {
 // that arrive with receive(), and send on the bytes it gives in sendBytes(). So one client
 // serves VNC over a WebSocket (a Proxmox console) and over plain TCP.
 //
-// Protocol versions 3.3 to 3.8, no security or VNC authentication, the encodings ZRLE (which is
+// Protocol versions 3.3 to 3.8. Logins: none, VNC authentication, and, where the transport can
+// switch to TLS, VeNCrypt with a server certificate (its X509 kinds: none, VNC authentication,
+// or user name and password). VeNCrypt's anonymous TLS kinds are not used: the TLS libraries of
+// Windows and macOS do not have them. The encodings ZRLE (which is
 // compressed, so the one for a slow network), Hextile, CopyRect and Raw, a framebuffer that changes its size, and the pointer's shape apart from the
 // picture. With a QEMU server, keys go as scancodes
 // (its "extended key event"), so the machine's own keyboard layout applies; with others, as the
@@ -29,7 +32,10 @@ public:
 	~RfbClient() override;
 
 	// The transport is connected: begin the handshake. password: for VNC authentication.
-	void start(const QString &password);
+	// allowTls: the transport answers startTls(); without it VeNCrypt is not used.
+	void start(const QString &password, const QString &user = {}, bool allowTls = false);
+	// The transport's answer to startTls(): what follows is encrypted.
+	void tlsStarted();
 	void receive(const QByteArray &bytes);
 
 	QSize size() const { return m_image.size(); }
@@ -55,10 +61,16 @@ signals:
 	// image: no pointer.
 	void cursor(const QImage &shape, const QPoint &hotSpot);
 	void failed(const QString &message);
+	// VeNCrypt: switch the transport to TLS now, as the client, then call tlsStarted().
+	void startTls();
+	// The server's encrypted logins are none kvmux has, but it has a plain one: connect anew,
+	// and start() with allowTls false.
+	void tlsUnusable();
 
 private:
 	enum class State {
 		Idle, Version, SecurityTypes, SecurityType33, Challenge, SecurityResult, FailureReason, ServerInit,
+		VeNCryptVersion, VeNCryptAck, VeNCryptKinds, VeNCryptTlsAck, TlsWait,
 		Message, RectHeader, RectData, Skip, Failed,
 	};
 
@@ -82,7 +94,10 @@ private:
 	State m_state = State::Idle;
 	QByteArray m_buffer;
 	qsizetype m_position = 0;
-	QString m_password;
+	QString m_password, m_user;
+	bool m_allowTls = false;
+	bool m_plainLoginOffered = false; // beside VeNCrypt
+	quint32 m_veNCryptKind = 0;
 	bool m_version33 = false;
 	bool m_scancodes = false; // the server takes QEMU's extended key events
 	QImage m_image;

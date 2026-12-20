@@ -88,9 +88,11 @@ RfbClient::RfbClient(QObject *parent) : QObject(parent)
 	connect(&m_typeTimer, &QTimer::timeout, this, &RfbClient::typeNext);
 }
 
-void RfbClient::start(const QString &password)
+void RfbClient::start(const QString &password, const QString &user, bool allowTls)
 {
 	m_password = password;
+	m_user = user;
+	m_allowTls = allowTls;
 	m_buffer.clear();
 	m_position = 0;
 	m_image = {};
@@ -117,6 +119,25 @@ void RfbClient::receive(const QByteArray &bytes)
 	}
 }
 
+void RfbClient::tlsStarted()
+{
+	if (m_state != State::TlsWait)
+		return;
+	if (m_veNCryptKind == 261) {
+		m_state = State::Challenge;
+	} else {
+		if (m_veNCryptKind == 262) {
+			const QByteArray user = m_user.toUtf8(), password = m_password.toUtf8();
+			QByteArray login;
+			put32(login, quint32(user.size()));
+			put32(login, quint32(password.size()));
+			write(login + user + password);
+		}
+		m_state = State::SecurityResult;
+	}
+	receive({});
+}
+
 void RfbClient::fail(const QString &message)
 {
 	if (m_state == State::Failed)
@@ -131,6 +152,13 @@ void RfbClient::fail(const QString &message)
 void RfbClient::chooseSecurity(const QByteArray &types)
 {
 	const bool none = types.contains(char(1)), vnc = types.contains(char(2));
+	// VeNCrypt first, when there is a way to switch to TLS: it is the only encrypted one.
+	if (m_allowTls && !m_version33 && types.contains(char(19))) {
+		m_plainLoginOffered = none || vnc;
+		write(QByteArray(1, char(19)));
+		m_state = State::VeNCryptVersion;
+		return;
+	}
 	if (vnc && (!m_password.isEmpty() || !none)) {
 		if (!m_version33)
 			write(QByteArray(1, char(2)));
@@ -203,6 +231,86 @@ bool RfbClient::step()
 		chooseSecurity(QByteArray(1, char(type)));
 		return true;
 	}
+
+	// VeNCrypt: versions, then the kinds of login the server has, of which the client picks one.
+	case State::VeNCryptVersion: {
+		if (available() < 2)
+			return false;
+		m_position += 2;
+		write(QByteArray("\0\2", 2)); // version 0.2, the one in use
+		m_state = State::VeNCryptAck;
+		return true;
+	}
+
+	case State::VeNCryptAck: {
+		if (available() < 1)
+			return false;
+		if (*at() != 0) {
+			fail(tr("The server's encrypted login is of a version kvmux does not have"));
+			return false;
+		}
+		++m_position;
+		m_state = State::VeNCryptKinds;
+		return true;
+	}
+
+	case State::VeNCryptKinds: {
+		if (available() < 1)
+			return false;
+		const int count = *at();
+		if (available() < 1 + count * 4)
+			return false;
+		QList<quint32> offered;
+		for (int i = 0; i < count; ++i)
+			offered << be32(at(1 + i * 4));
+		m_position += 1 + count * 4;
+
+		// With a server certificate: 260 no login, 261 VNC authentication, 262 name and password.
+		QList<quint32> wanted;
+		if (!m_user.isEmpty())
+			wanted << 262;
+		if (!m_password.isEmpty())
+			wanted << 261;
+		wanted << 260 << 261;
+		m_veNCryptKind = 0;
+		for (quint32 kind : std::as_const(wanted)) {
+			if (offered.contains(kind)) {
+				m_veNCryptKind = kind;
+				break;
+			}
+		}
+		if (!m_veNCryptKind) {
+			if (m_plainLoginOffered) {
+				m_state = State::Idle;
+				emit tlsUnusable();
+			} else {
+				fail(offered.contains(262) ? tr("The server wants a user name and a password")
+				                           : tr("The server's encrypted logins are of kinds kvmux does not have"));
+			}
+			return false;
+		}
+		QByteArray choice;
+		put32(choice, m_veNCryptKind);
+		write(choice);
+		m_state = State::VeNCryptTlsAck;
+		return true;
+	}
+
+	case State::VeNCryptTlsAck: {
+		if (available() < 1)
+			return false;
+		if (*at() != 1) {
+			fail(tr("The server could not start the encryption"));
+			return false;
+		}
+		++m_position;
+		m_state = State::TlsWait;
+		emit startTls();
+		return false;
+	}
+
+	case State::TlsWait:
+		return false;
 
 	case State::Challenge: {
 		if (available() < 16)

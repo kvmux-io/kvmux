@@ -20,6 +20,16 @@ VncDevice::VncDevice(const DeviceConfig &config, QObject *parent) : Device(confi
 	});
 	connect(&m_rfb, &RfbClient::cursor, this, &Device::pointerShapeChanged);
 	connect(&m_rfb, &RfbClient::failed, this, &VncDevice::fail);
+	connect(&m_rfb, &RfbClient::startTls, this, [this] {
+		if (m_socket)
+			m_socket->startClientEncryption();
+	});
+	// The server's encrypted logins are not for kvmux, its plain ones are: once more, plainly.
+	connect(&m_rfb, &RfbClient::tlsUnusable, this, [this] {
+		dropSocket();
+		m_tryTls = false;
+		connectSocket();
+	}, Qt::QueuedConnection);
 }
 
 VncDevice::~VncDevice()
@@ -61,13 +71,30 @@ void VncDevice::open()
 		return;
 	}
 	setState(State::Connecting, tr("Connecting"));
+	m_tryTls = true;
+	connectSocket();
+}
 
+void VncDevice::connectSocket()
+{
+	m_encrypted = false;
 	m_socket = new QSslSocket(this);
 	m_socket->setSocketOption(QAbstractSocket::LowDelayOption, 1); // keys and mouse moves at once
-	connect(m_socket, &QSslSocket::connected, this, [this] { m_rfb.start(config().password); });
+	m_socket->setPeerVerifyName(config().url.host());
+	connect(m_socket, &QSslSocket::connected, this, [this] { m_rfb.start(config().password, config().user, m_tryTls); });
 	connect(m_socket, &QSslSocket::readyRead, this, [this] { m_rfb.receive(m_socket->readAll()); });
+	connect(m_socket, &QSslSocket::sslErrors, this, [this](const QList<QSslError> &errors) {
+		if (acceptTlsErrors(errors))
+			m_socket->ignoreSslErrors();
+	});
+	connect(m_socket, &QSslSocket::encrypted, this, [this] {
+		m_encrypted = true;
+		m_rfb.tlsStarted();
+	});
 	connect(m_socket, &QSslSocket::errorOccurred, this, [this](QAbstractSocket::SocketError error) {
-		if (error == QAbstractSocket::ConnectionRefusedError)
+		if (certificateWasRejected())
+			fail(tr("The server's certificate is not trusted"));
+		else if (error == QAbstractSocket::ConnectionRefusedError)
 			fail(tr("Nothing answers there; is the VNC server running, and on this port?"));
 		else if (error == QAbstractSocket::RemoteHostClosedError)
 			fail(tr("The server closed the connection"));

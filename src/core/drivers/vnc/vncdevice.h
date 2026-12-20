@@ -12,7 +12,9 @@ namespace kvmux {
 //
 // The device's address is the server (vnc://host, port 5900 unless given; vnc://host:5901 is
 // what many servers call display 1). The password is the VNC password; servers without one
-// need none. The protocol itself is RfbClient's.
+// need none. A server that offers encryption with a certificate (VeNCrypt's X509 kinds) is
+// used that way, and its certificate is checked like any device's; such a server can also ask
+// for a user name. The protocol itself is RfbClient's.
 class VncDevice : public Device {
 	Q_OBJECT
 public:
@@ -33,12 +35,15 @@ public:
 	void pasteText(const QString &text) override;
 
 private:
+	void connectSocket();
 	void dropSocket();
 	void fail(const QString &message);
 
 	QSslSocket *m_socket = nullptr;
 	RfbClient m_rfb;
 	bool m_videoWanted = false;
+	bool m_tryTls = true;
+	bool m_encrypted = false;
 };
 
 } // namespace kvmux
