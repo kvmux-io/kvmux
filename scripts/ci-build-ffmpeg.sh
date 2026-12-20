@@ -7,7 +7,7 @@
 #   ci-build-ffmpeg.sh PREFIX [x64|arm64]
 #
 # macOS and Linux: the libraries land in PREFIX/lib, their pkg-config files in
-# PREFIX/lib/pkgconfig. Linux needs the headers of libva, libdrm and X11.
+# PREFIX/lib/pkgconfig. Linux needs nasm and the headers of libva and libdrm.
 #
 # Windows: run it in an MSYS2 shell that has make, diffutils, nasm and perl, started from a
 # Visual Studio command prompt for the processor named (x64 when left out), so that cl is on
@@ -38,7 +38,7 @@ Darwin)
 	;;
 Linux)
 	jobs=$(nproc)
-	system=(--enable-vaapi --enable-libdrm --enable-xlib --enable-hwaccel=h264_vaapi,hevc_vaapi,mjpeg_vaapi)
+	system=(--enable-vaapi --enable-libdrm --enable-hwaccel=h264_vaapi,hevc_vaapi,mjpeg_vaapi)
 	;;
 MSYS*|MINGW*)
 	jobs=$(nproc)
