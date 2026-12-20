@@ -19,6 +19,7 @@ class PortPicker : public QDialog {
 public:
 	// config: the saved device, with its password.
 	explicit PortPicker(const kvmux::DeviceConfig &config, QWidget *parent = nullptr);
+	~PortPicker() override;
 
 	// The choice, once accepted.
 	QString portId() const { return m_portId; }

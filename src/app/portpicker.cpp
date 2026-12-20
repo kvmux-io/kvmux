@@ -53,6 +53,15 @@ PortPicker::PortPicker(const DeviceConfig &config, QWidget *parent) : QDialog(pa
 	showState();
 }
 
+PortPicker::~PortPicker()
+{
+	// The device says that it closes when it goes: not to a dialog that is half gone.
+	if (m_device) {
+		m_device->disconnect(this);
+		delete m_device;
+	}
+}
+
 void PortPicker::showState()
 {
 	switch (m_device->state()) {
@@ -103,6 +112,5 @@ void PortPicker::accept()
 		return;
 	m_portId = item->data(Qt::UserRole).toString();
 	m_portName = item->data(Qt::UserRole + 1).toString();
-	m_device->close();
 	QDialog::accept();
 }
