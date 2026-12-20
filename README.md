@@ -88,6 +88,16 @@ making, so that none depends on what a system or a package manager offers:
 The scripts run on a developer's machine too: each takes the folder to install into, which is
 then named in `PKG_CONFIG_PATH` (its `lib/pkgconfig`) and in `KVMUX_FREERDP_DIR`.
 
+The Linux build is an AppImage (`scripts/ci-make-appimage.sh`): one file with Qt and the
+libraries inside, built on Ubuntu 22.04, for systems with glibc 2.35 or later. Make it
+executable and run it; with `cli` as the first argument it is `kvmux-cli`:
+
+```
+chmod +x kvmux-x86_64.AppImage
+./kvmux-x86_64.AppImage
+./kvmux-x86_64.AppImage cli devices
+```
+
 ## Run
 
 `kvmux` without arguments opens the device list: add your KVMs there, then double-click one to
