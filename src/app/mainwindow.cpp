@@ -2,6 +2,7 @@
 
 #include "devicedelegate.h"
 #include "devicedialog.h"
+#include "portpicker.h"
 #include "sessionwindow.h"
 #include "theme.h"
 
@@ -107,6 +108,10 @@ void MainWindow::refresh()
 				if (shown == DeviceDelegate::Connected)
 					shown = DeviceDelegate::Agent;
 			}
+		} else if (const int open = int(m_manager.portSessions(config.id).size())) {
+			// A device with several machines behind it: each open one has a session of its own.
+			state = tr("%n open", nullptr, open);
+			shown = DeviceDelegate::Connected;
 		}
 		// The plain text is what assistive tools and tests read; the card is painted from the rest.
 		auto *item = new QListWidgetItem(
@@ -185,8 +190,12 @@ void MainWindow::removeDevice()
 		return;
 	if (QMessageBox::question(this, windowTitle(), tr("Remove %1 from the list?").arg(config->name)) != QMessageBox::Yes)
 		return;
-	if (SessionWindow *window = m_windows.value(config->id))
-		window->close();
+	const QStringList open = m_windows.keys(); // the device's own window, and those on its ports
+	for (const QString &sessionId : open) {
+		SessionWindow *window = m_windows.value(sessionId);
+		if (window && SessionManager::deviceIdOf(sessionId) == config->id)
+			window->close();
+	}
 	m_store.remove(config->id);
 	m_secrets.remove(config->id);
 }
@@ -205,11 +214,32 @@ void MainWindow::connectDevice()
 			window->device()->open();
 		return;
 	}
-	m_manager.open(config->id, [this](Session *session, const QString &error) {
+	const auto show = [this](Session *session, const QString &error) {
 		if (session)
 			showSession(session);
 		else
 			QMessageBox::warning(this, windowTitle(), error);
+	};
+	const DriverRegistry::Driver *driver = DriverRegistry::instance().driver(config->driver);
+	if (!driver || driver->portField.isEmpty() || !config->extra.value(driver->portField).toString().trimmed().isEmpty()) {
+		m_manager.open(config->id, show);
+		return;
+	}
+	// Several machines behind it and none named: ask which. Each gets a window of its own.
+	m_secrets.read(config->id, [this, show, id = config->id](bool, const QString &password, const QString &) {
+		auto config = m_store.device(id);
+		if (!config)
+			return;
+		DeviceConfig withPassword = *config;
+		withPassword.password = password;
+		PortPicker picker(withPassword, this);
+		const bool chosen = picker.exec() == QDialog::Accepted;
+		if (!picker.trustedFingerprint().isEmpty()) {
+			config->tlsFingerprint = picker.trustedFingerprint();
+			m_store.save(*config);
+		}
+		if (chosen)
+			m_manager.open(id, picker.portId(), picker.portName(), show);
 	});
 }
 
@@ -223,7 +253,16 @@ void MainWindow::showSession(Session *session)
 	}
 	auto *window = new SessionWindow(session); // its own window; deletes itself when closed
 	m_windows.insert(session->id(), window);
-	connect(window, &SessionWindow::configChanged, this, [this](const DeviceConfig &changed) { m_store.save(changed); });
+	connect(window, &SessionWindow::configChanged, this, [this](const DeviceConfig &changed) {
+		const QString id = SessionManager::deviceIdOf(changed.id);
+		if (id == changed.id) {
+			m_store.save(changed);
+		} else if (auto saved = m_store.device(id)) {
+			// One port of a saved device: only the trusted certificate is the device's own.
+			saved->tlsFingerprint = changed.tlsFingerprint;
+			m_store.save(*saved);
+		}
+	});
 	window->show();
 }
 

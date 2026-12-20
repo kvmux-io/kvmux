@@ -32,6 +32,11 @@ public:
 		QString defaultUser;
 		QString userHint; // what goes into "user" when that is not obvious
 		QList<Field> fields;
+		// For a device with several machines behind it: the setting (a field's key) that names
+		// the one to show. A saved device that leaves it empty connects, lists them in ports()
+		// and shows none; a front end lets the person pick, and opens that one with the setting
+		// filled in (SessionManager::open with a port).
+		QString portField;
 	};
 
 	static DriverRegistry &instance();

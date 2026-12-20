@@ -48,11 +48,14 @@ enum class Capability {
 Q_DECLARE_FLAGS(Capabilities, Capability)
 Q_DECLARE_OPERATORS_FOR_FLAGS(Capabilities)
 
-// A selectable input of a device. A plain KVM has one.
+// One of several machines behind a device: an input of a multi-port KVM, a guest of a
+// hypervisor. A plain KVM has one and lists none.
 struct PortInfo {
 	QString id;
 	QString name;
-	bool active = false;
+	QString detail;        // for a person: what it is, where it runs
+	bool active = false;   // the one this device shows
+	bool available = true; // false: it cannot be opened now (a guest that is stopped)
 };
 
 // How to reach one device. The password is held in memory only.

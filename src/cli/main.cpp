@@ -62,6 +62,7 @@ int argumentCount(const QString &command)
 	if (command == QLatin1String("tap"))
 		return -2;
 	if (command == QLatin1String("snapshot") || command == QLatin1String("latency") || command == QLatin1String("devices")
+		|| command == QLatin1String("ports")
 		|| command == QLatin1String("add") || command == QLatin1String("mcp") || command == QLatin1String("serve"))
 		return 1;
 	return 0;
@@ -79,7 +80,7 @@ int main(int argc, char *argv[])
 	parser.setApplicationDescription(QStringLiteral("kvmux without windows."));
 	parser.addHelpOption();
 	parser.addPositionalArgument(QStringLiteral("command"),
-		QStringLiteral("devices | add | remove NAME | snapshot | move X Y | click X Y | tap USAGE... | paste TEXT | latency | mcp | serve"));
+		QStringLiteral("devices | add | remove NAME | ports | snapshot | move X Y | click X Y | tap USAGE... | paste TEXT | latency | mcp | serve"));
 	addDeviceOptions(parser);
 	parser.addOptions({
 		{QStringLiteral("device"), QStringLiteral("A saved device, by name."), QStringLiteral("name")},
@@ -305,7 +306,14 @@ int main(int argc, char *argv[])
 				retrying = false;
 				QTimer::singleShot(0, device, [&] { device->open(); });
 			}
-			if (state == Device::State::Connected && !isSnapshot && !isLatency)
+			if (state == Device::State::Connected && command == QLatin1String("ports")) {
+				// The machines behind a device that has several, for --set of the next command.
+				for (const PortInfo &port : device->ports())
+					out << port.id << "\t" << port.name << "\t" << port.detail << (port.available ? "" : "\t(not available)") << Qt::endl;
+				if (device->ports().isEmpty())
+					err << "This device lists no ports" << Qt::endl;
+				QCoreApplication::exit(0);
+			} else if (state == Device::State::Connected && !isSnapshot && !isLatency)
 				sendInput();
 		});
 		feed = new VideoFeed(device, device);

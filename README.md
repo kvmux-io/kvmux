@@ -9,7 +9,7 @@ the built-in MCP server. Actions (HTTP calls, scripts) are still to come.
 | Device type | Driver | Notes |
 |---|---|---|
 | GL.iNet Comet (GLKVM firmware) | `glkvm` | H.264 or H.265, whichever the device is set to. The setting `video` (`h264` or `h265`) changes the device to that, for all its users. |
-| Proxmox VE guest console | `proxmox` | The console of one VM or container (VNC through the Proxmox API). Log in with a user such as `root@pam`, or with an API token: `user@realm!token` as the user and the token's secret as the password. Pasted text is typed with a US keyboard layout. |
+| Proxmox VE guest console | `proxmox` | The console of one VM or container (VNC through the Proxmox API). Log in with a user such as `root@pam`, or with an API token: `user@realm!token` as the user and the token's secret as the password. Pasted text is typed with a US keyboard layout. Leave the VM ID empty to save the whole server: Connect then lists the guests that login can see, and each one you pick opens in a window of its own. |
 | VNC server | `vnc` | Any VNC server over TCP: `vnc://host`, port 5900 unless given. Log in with the VNC password, or with none. A server that offers encryption with a certificate (VeNCrypt's X509 kinds, as TigerVNC and QEMU have) is used encrypted, and may ask for a user name too; any other connection is not encrypted. Not yet: the login of macOS Screen Sharing (its "VNC viewers may control screen with password" option works), anonymous TLS, RealVNC's own encryption. Pasted text goes as characters, whatever the server's keyboard layout. |
 | Windows Remote Desktop (RDP) | `rdp` | A Windows machine's own remote desktop: a login session, not the machine's screen, so nothing before Windows runs. One monitor; the settings `width` and `height` give its size (1920 x 1080 when left out). Log in with a Windows user; `DOMAIN\user` for a domain account. The mouse pointer is not part of the picture: the window shows it as its own pointer, and pictures taken by the CLI or an agent have none. In builds with FreeRDP only (see Build). |
 
@@ -110,6 +110,9 @@ kvmux-cli add --name build-vm --driver proxmox --url https://pve.example:8006 \
 kvmux-cli add --name office-pc --driver rdp --url rdp://pc.example \
     --user alice --set width=2560 --set height=1440 --password-file password.txt
 ```
+
+A Proxmox server saved without `vmid` has several machines behind it. `kvmux-cli ports --device
+NAME` lists them; add `--set vmid=ID` to another command to use one of them.
 
 ## Agents (MCP)
 

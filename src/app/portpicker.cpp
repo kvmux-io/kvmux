@@ -1,0 +1,108 @@
+#include "portpicker.h"
+
+#include "certificateprompt.h"
+#include "core/device.h"
+#include "core/driverregistry.h"
+
+#include <QDialogButtonBox>
+#include <QLabel>
+#include <QListWidget>
+#include <QPushButton>
+#include <QTimer>
+#include <QVBoxLayout>
+
+using namespace kvmux;
+
+PortPicker::PortPicker(const DeviceConfig &config, QWidget *parent) : QDialog(parent)
+{
+	setWindowTitle(config.name);
+	resize(440, 480);
+
+	auto *layout = new QVBoxLayout(this);
+	layout->setContentsMargins(20, 18, 20, 16);
+	layout->setSpacing(10);
+	m_status = new QLabel(this);
+	m_status->setObjectName(QStringLiteral("portStatus"));
+	m_status->setWordWrap(true);
+	layout->addWidget(m_status);
+	m_list = new QListWidget(this);
+	m_list->setObjectName(QStringLiteral("portList"));
+	m_list->setAccessibleName(tr("Machines"));
+	m_list->setSpacing(3);
+	layout->addWidget(m_list, 1);
+	auto *buttons = new QDialogButtonBox(QDialogButtonBox::Cancel, this);
+	m_ok = buttons->addButton(tr("Connect"), QDialogButtonBox::AcceptRole);
+	m_ok->setProperty("role", "primary");
+	m_ok->setEnabled(false);
+	layout->addWidget(buttons);
+	connect(buttons, &QDialogButtonBox::accepted, this, &PortPicker::accept);
+	connect(buttons, &QDialogButtonBox::rejected, this, &PortPicker::reject);
+	connect(m_list, &QListWidget::itemActivated, this, &PortPicker::accept);
+	connect(m_list, &QListWidget::currentItemChanged, this, [this](QListWidgetItem *item) { m_ok->setEnabled(item != nullptr); });
+
+	m_device = DriverRegistry::instance().create(config, this);
+	if (!m_device) {
+		m_status->setText(tr("This build has no driver named %1").arg(config.driver));
+		return;
+	}
+	connect(m_device, &Device::stateChanged, this, &PortPicker::showState);
+	connect(m_device, &Device::portsChanged, this, &PortPicker::showPorts);
+	connect(m_device, &Device::certificateRejected, this, &PortPicker::askAboutCertificate, Qt::QueuedConnection);
+	// After the dialog is up: a question about the certificate belongs on top of it.
+	QTimer::singleShot(0, m_device, [this] { m_device->open(); });
+	showState();
+}
+
+void PortPicker::showState()
+{
+	switch (m_device->state()) {
+	case Device::State::Disconnected:
+	case Device::State::Connecting:
+		m_status->setText(m_device->stateMessage().isEmpty() ? tr("Connecting...") : m_device->stateMessage());
+		break;
+	case Device::State::Connected:
+		m_status->setText(m_list->count() ? tr("Choose the machine to connect to.") : tr("This login sees no machines."));
+		break;
+	case Device::State::Failed:
+		m_status->setText(m_device->stateMessage());
+		break;
+	}
+}
+
+void PortPicker::showPorts()
+{
+	m_list->clear();
+	for (const PortInfo &port : m_device->ports()) {
+		auto *item = new QListWidgetItem(QStringLiteral("%1\n%2").arg(port.name, port.detail), m_list);
+		item->setData(Qt::UserRole, port.id);
+		item->setData(Qt::UserRole + 1, port.name);
+		if (!port.available) {
+			item->setFlags(item->flags() & ~(Qt::ItemIsEnabled | Qt::ItemIsSelectable));
+			item->setForeground(palette().brush(QPalette::Disabled, QPalette::Text));
+		}
+	}
+	showState();
+}
+
+void PortPicker::askAboutCertificate(const QByteArray &sha256, const QString &details)
+{
+	if (sha256.isEmpty())
+		return; // nothing to trust; the status line says what failed
+	const bool changed = !m_device->config().tlsFingerprint.isEmpty();
+	if (!askToTrustCertificate(this, m_device->config().name, changed, details))
+		return;
+	m_trusted = sha256;
+	m_device->trustCertificate(sha256);
+	m_device->open();
+}
+
+void PortPicker::accept()
+{
+	const QListWidgetItem *item = m_list->currentItem();
+	if (!item || !(item->flags() & Qt::ItemIsEnabled))
+		return;
+	m_portId = item->data(Qt::UserRole).toString();
+	m_portName = item->data(Qt::UserRole + 1).toString();
+	m_device->close();
+	QDialog::accept();
+}

@@ -1,5 +1,7 @@
 #include "sessionwindow.h"
 
+#include "certificateprompt.h"
+
 #include "controlbanner.h"
 #include "fullscreenbar.h"
 #include "keygrab.h"
@@ -207,20 +209,7 @@ void SessionWindow::askAboutCertificate(const QByteArray &sha256, const QString 
 	if (sha256.isEmpty())
 		return; // nothing to trust; the status line says what failed
 	const bool changed = !m_device->config().tlsFingerprint.isEmpty();
-	QMessageBox box(this);
-	box.setIcon(QMessageBox::Warning);
-	box.setWindowTitle(tr("Certificate"));
-	box.setText(changed
-			? tr("%1 shows a different certificate than the one you trusted.").arg(m_device->config().name)
-			: tr("The certificate of %1 cannot be verified.").arg(m_device->config().name));
-	box.setInformativeText(changed
-			? tr("That happens after a firmware reset or a renewed certificate, and also when something sits between you and the device. Trust the new one only if you expect it.\n\n%1").arg(details)
-			: tr("That is normal for a KVM with a self-signed certificate. If you trust it, kvmux accepts exactly this certificate for this device from now on.\n\n%1").arg(details));
-	QPushButton *trust = box.addButton(tr("Trust This Certificate"), QMessageBox::AcceptRole);
-	box.addButton(QMessageBox::Cancel);
-	box.setDefaultButton(QMessageBox::Cancel);
-	box.exec();
-	if (box.clickedButton() != trust)
+	if (!askToTrustCertificate(this, m_device->config().name, changed, details))
 		return;
 	m_device->trustCertificate(sha256);
 	emit configChanged(m_device->config());

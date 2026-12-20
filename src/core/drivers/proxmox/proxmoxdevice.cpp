@@ -124,10 +124,6 @@ void ProxmoxDevice::open()
 	if (state() == State::Connecting || state() == State::Connected)
 		return;
 	clearCertificateRejection();
-	if (config().extra.value(QStringLiteral("vmid")).toString().trimmed().isEmpty()) {
-		setState(State::Failed, tr("No VM ID is set for this device"));
-		return;
-	}
 	setState(State::Connecting, tr("Logging in"));
 	if (config().user.contains(QLatin1Char('!'))) { // an API token needs no login
 		findGuest();
@@ -159,8 +155,9 @@ void ProxmoxDevice::open()
 
 void ProxmoxDevice::findGuest()
 {
-	const int vmid = config().extra.value(QStringLiteral("vmid")).toInt();
-	setState(State::Connecting, tr("Looking for guest %1").arg(vmid));
+	const QString wanted = config().extra.value(QStringLiteral("vmid")).toString().trimmed();
+	const int vmid = wanted.toInt();
+	setState(State::Connecting, wanted.isEmpty() ? tr("Reading the guest list") : tr("Looking for guest %1").arg(vmid));
 	QNetworkReply *reply = watch(m_network->get(apiRequest(QStringLiteral("/cluster/resources?type=vm"))));
 	connect(reply, &QNetworkReply::finished, this, [this, reply, vmid] {
 		if (!replyOk(reply, tr("The guest list could not be read")))
@@ -168,6 +165,32 @@ void ProxmoxDevice::findGuest()
 		m_node = config().extra.value(QStringLiteral("node")).toString().trimmed();
 		m_kind.clear();
 		const QJsonArray guests = QJsonDocument::fromJson(reply->readAll()).object().value(QLatin1String("data")).toArray();
+		if (config().extra.value(QStringLiteral("vmid")).toString().trimmed().isEmpty()) {
+			// No guest named: list them, for a person to pick. Templates have no console.
+			m_guests.clear();
+			for (const QJsonValue &value : guests) {
+				const QJsonObject guest = value.toObject();
+				if (guest.value(QLatin1String("template")).toInt() != 0)
+					continue;
+				const bool container = guest.value(QLatin1String("type")).toString() == QLatin1String("lxc");
+				const QString status = guest.value(QLatin1String("status")).toString();
+				PortInfo port;
+				port.id = QString::number(guest.value(QLatin1String("vmid")).toInt());
+				port.name = guest.value(QLatin1String("name")).toString();
+				if (port.name.isEmpty())
+					port.name = port.id;
+				port.detail = tr("%1 %2 on %3, %4").arg(container ? tr("Container") : tr("VM"), port.id,
+					guest.value(QLatin1String("node")).toString(), status);
+				port.available = status != QLatin1String("stopped");
+				m_guests.append(port);
+			}
+			std::sort(m_guests.begin(), m_guests.end(), [](const PortInfo &a, const PortInfo &b) {
+				return a.available != b.available ? a.available : a.id.toInt() < b.id.toInt();
+			});
+			emit portsChanged();
+			setState(State::Connected, tr("Choose a guest"));
+			return;
+		}
 		for (const QJsonValue &value : guests) {
 			const QJsonObject guest = value.toObject();
 			if (guest.value(QLatin1String("vmid")).toInt() != vmid)

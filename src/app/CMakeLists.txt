@@ -2,6 +2,8 @@ qt_add_executable(kvmux WIN32 MACOSX_BUNDLE
 	main.cpp
 	mainwindow.h mainwindow.cpp
 	devicedialog.h devicedialog.cpp
+	portpicker.h portpicker.cpp
+	certificateprompt.h certificateprompt.cpp
 	sessionwindow.h sessionwindow.cpp
 	videoview.h videoview.cpp
 	controlbanner.h controlbanner.cpp

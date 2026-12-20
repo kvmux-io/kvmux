@@ -53,8 +53,9 @@ void registerBuiltinDrivers()
 		[](const DeviceConfig &config, QObject *parent) -> Device * { return new ProxmoxDevice(config, parent); },
 		QStringLiteral("https://pve.example:8006"), QStringLiteral("root@pam"),
 		QStringLiteral("A login such as root@pam, or an API token: user@realm!token, with its secret as the password"),
-		{{QStringLiteral("vmid"), QStringLiteral("VM ID"), QStringLiteral("The guest's number, for example 100")},
-		 {QStringLiteral("node"), QStringLiteral("Node"), QStringLiteral("Found by itself when empty")}}});
+		{{QStringLiteral("vmid"), QStringLiteral("VM ID"), QStringLiteral("A guest's number, for example 100. Empty: choose when connecting")},
+		 {QStringLiteral("node"), QStringLiteral("Node"), QStringLiteral("Found by itself when empty")}},
+		QStringLiteral("vmid")});
 	DriverRegistry::instance().add({QStringLiteral("vnc"), QStringLiteral("VNC server"),
 		[](const DeviceConfig &config, QObject *parent) -> Device * { return new VncDevice(config, parent); },
 		QStringLiteral("vnc://pc.example:5900"), QString(),

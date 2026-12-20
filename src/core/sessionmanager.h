@@ -11,8 +11,12 @@
 
 namespace kvmux {
 
-// The open sessions on saved devices, one per device at most. A session opens when its first
-// user asks for it and closes when its last user leaves.
+// The open sessions on saved devices, one per device at most, or one per port of a device that
+// has several machines behind it (DriverRegistry::Driver::portField). A session opens when its
+// first user asks for it and closes when its last user leaves.
+//
+// A session on a port has the id "<device id>#<port id>" and a device of its own, made from the
+// saved one with the port filled in.
 class SessionManager : public QObject {
 	Q_OBJECT
 public:
@@ -26,7 +30,15 @@ public:
 	// The answer comes later, on this thread; with a null session, error says why. The caller
 	// attaches itself (person or agent) in the answer, or the session closes again.
 	using Opened = std::function<void(Session *session, const QString &error)>;
-	void open(const QString &deviceId, Opened opened);
+	void open(const QString &deviceId, Opened opened) { open(deviceId, {}, {}, std::move(opened)); }
+	// The same for one port of a saved device. portName is for people: it goes into the
+	// session's name.
+	void open(const QString &deviceId, const QString &portId, const QString &portName, Opened opened);
+
+	// The saved device a session id belongs to: the id itself, or the part before the port.
+	static QString deviceIdOf(const QString &sessionId) { return sessionId.section(QLatin1Char('#'), 0, 0); }
+	// The sessions on the ports of one saved device.
+	QList<Session *> portSessions(const QString &deviceId) const;
 
 	// An agent wants its session shown to the person. A front end with windows opens one.
 	void requestView(Session *session) { emit viewRequested(session); }

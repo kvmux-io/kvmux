@@ -15,7 +15,8 @@ namespace kvmux {
 // interface shows under "Console", which is VNC through the server's API. Seen on Proxmox VE 9.
 //
 // The device's address is the server (https://pve.example:8006). Its settings ("extra"):
-//   vmid  the guest's number
+//   vmid  the guest's number. Empty: the device logs in, lists the guests this user sees in
+//         ports() and shows none; a front end opens one as a device of its own with vmid set
 //   node  the node it runs on; found by itself when empty
 // User and password are either a login (root@pam and its password), or an API token: the token's
 // id (user@realm!name) as the user, its secret as the password. The token or user needs the
@@ -35,6 +36,7 @@ public:
 	~ProxmoxDevice() override;
 
 	Capabilities capabilities() const override;
+	QList<PortInfo> ports() const override { return m_guests; }
 
 	void open() override;
 	void close() override;
@@ -63,6 +65,7 @@ private:
 	QWebSocket *m_socket = nullptr;
 	RfbClient m_rfb;
 	bool m_videoWanted = false;
+	QList<PortInfo> m_guests; // when no vmid is set
 	QByteArray m_authCookie, m_csrfToken; // a login; empty with a token
 	QString m_node, m_kind;               // kind: "qemu" or "lxc"
 };
