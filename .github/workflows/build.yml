@@ -45,7 +45,7 @@ jobs:
       - name: Packages
         run: |
           sudo apt-get update
-          sudo apt-get install -y ninja-build pkg-config nasm libva-dev libdrm-dev libssl-dev \
+          sudo apt-get install -y ninja-build pkg-config nasm libva-dev libdrm-dev \
             libsecret-1-dev libxkbcommon-dev libgl1-mesa-dev zlib1g-dev patchelf \
             libxcb-cursor0 libxkbcommon-x11-0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-render-util0 \
             libxcb-shape0 libxcb-xkb1 libxcb-xinerama0 libwayland-cursor0 libwayland-egl1
@@ -78,7 +78,7 @@ jobs:
         run: |
           cmake --install build/unix --prefix stage --strip
           mkdir -p stage/lib
-          cp -a "$HOME"/deps/lib/lib{avcodec,avutil,swscale,winpr3,freerdp3,freerdp-client3}.so.* stage/lib/
+          cp -a "$HOME"/deps/lib/lib{avcodec,avutil,swscale,winpr3,freerdp3,freerdp-client3,ssl,crypto}.so.* stage/lib/
           scripts/ci-make-appimage.sh stage "$QT_ROOT_DIR" "$PWD/kvmux-x86_64.AppImage"
           # It must run with nothing but itself: no Qt, no built libraries, no search paths.
           mv "$HOME/deps" "$HOME/deps.aside"

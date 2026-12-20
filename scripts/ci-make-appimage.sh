@@ -9,8 +9,8 @@
 #
 # Left to the system, as is usual for AppImages: the C library, the graphics drivers and the
 # other libraries of the AppImage project's exclude list, and beside those GLib (a second copy
-# would not find the system's own add-ons) and OpenSSL 3 (so that the system's security updates
-# reach kvmux). The result runs on systems as new as the one it was built on, or newer.
+# would not find the system's own add-ons). OpenSSL is inside: systems differ in which they
+# have. The result runs on systems as new as the one it was built on, or newer.
 #
 # In the AppImage, "cli" as the first argument runs kvmux-cli with the rest:
 #   kvmux-x86_64.AppImage cli devices
@@ -41,7 +41,7 @@ fetch $exclude_url $exclude_sha256 "$work/excludelist"
 chmod +x "$work/appimagetool"
 {
 	sed -e 's/[[:space:]]*#.*//' -e '/^$/d' "$work/excludelist"
-	printf '%s\n' libglib-2.0.so.0 libgobject-2.0.so.0 libgio-2.0.so.0 libgmodule-2.0.so.0 libssl.so.3 libcrypto.so.3
+	printf '%s\n' libglib-2.0.so.0 libgobject-2.0.so.0 libgio-2.0.so.0 libgmodule-2.0.so.0
 } > "$work/system-libraries"
 
 app=$work/kvmux.AppDir

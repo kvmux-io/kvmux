@@ -6,8 +6,9 @@
 #
 #   ci-build-freerdp.sh PREFIX
 #
-# FreeRDP needs OpenSSL (also Apache 2.0). Linux: the system's, with its headers. macOS has
-# none, so one is built first, into the same PREFIX.
+# FreeRDP needs OpenSSL (also Apache 2.0), which is built first, into the same PREFIX: macOS has
+# none, and Linux systems have different ones (OpenSSL 3 in some, 4 in newer ones), so a build
+# that ships cannot count on the system's.
 #
 # A Windows login needs two old ciphers, RC4 and MD4, which OpenSSL keeps in a module of its
 # own that a shipped program would have to find at run time. WinPR's built-in ones are used
@@ -27,19 +28,26 @@ check() { # check FILE SHA256
 
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-system=()
+# OpenSSL first, into the same PREFIX. On Linux its settings and the certificate authorities
+# stay the system's, in /etc/ssl.
+curl -fsSL "https://github.com/openssl/openssl/releases/download/openssl-$openssl_version/openssl-$openssl_version.tar.gz" -o "$work/openssl.tar.gz"
+check "$work/openssl.tar.gz" $openssl_sha256
+tar -xf "$work/openssl.tar.gz" -C "$work"
 if [ "$(uname -s)" = Darwin ]; then
-	curl -fsSL "https://github.com/openssl/openssl/releases/download/openssl-$openssl_version/openssl-$openssl_version.tar.gz" -o "$work/openssl.tar.gz"
-	check "$work/openssl.tar.gz" $openssl_sha256
-	tar -xf "$work/openssl.tar.gz" -C "$work"
-	(
-		cd "$work/openssl-$openssl_version"
-		./Configure --prefix="$prefix" --libdir=lib --openssldir="$prefix/ssl" shared no-module no-tests no-apps no-docs
-		make -j"$(sysctl -n hw.ncpu)"
-		make install_sw
-	)
-	system=(-DOPENSSL_ROOT_DIR="$prefix" -DCMAKE_INSTALL_NAME_DIR=@rpath -DWITH_MACAUDIO=OFF)
+	jobs=$(sysctl -n hw.ncpu)
+	openssl_dir=$prefix/ssl
+	system=(-DCMAKE_INSTALL_NAME_DIR=@rpath -DWITH_MACAUDIO=OFF)
+else
+	jobs=$(nproc)
+	openssl_dir=/etc/ssl
+	system=('-DCMAKE_INSTALL_RPATH=$ORIGIN') # the libraries find each other, and OpenSSL, beside themselves
 fi
+(
+	cd "$work/openssl-$openssl_version"
+	./Configure --prefix="$prefix" --libdir=lib --openssldir="$openssl_dir" shared no-module no-tests no-apps no-docs
+	make -j"$jobs"
+	make install_sw
+)
 
 curl -fsSL "https://github.com/FreeRDP/FreeRDP/releases/download/$version/freerdp-$version.tar.gz" -o "$work/freerdp.tar.gz"
 check "$work/freerdp.tar.gz" $sha256
@@ -57,6 +65,7 @@ cmake -S "$work/freerdp-$version" -B "$work/build" -G Ninja \
 	-DWITH_LIBSYSTEMD=OFF -DWITH_AAD=OFF -DWITH_JSON_DISABLED=ON -DWITH_WEBVIEW=OFF \
 	-DWITH_INTERNAL_RC4=ON -DWITH_INTERNAL_MD4=ON \
 	-DWITH_UNICODE_BUILTIN=ON -DWITH_TIMEZONE_ICU=OFF -DCHANNEL_URBDRC=OFF -DUSE_UNWIND=OFF \
+	-DOPENSSL_ROOT_DIR="$prefix" \
 	"${system[@]}"
 cmake --build "$work/build"
 cmake --install "$work/build"
