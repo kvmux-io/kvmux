@@ -8,6 +8,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QMessageBox>
+#include <QPushButton>
 
 using namespace kvmux;
 
@@ -17,6 +18,10 @@ DeviceDialog::DeviceDialog(const DeviceConfig &config, QWidget *parent) : QDialo
 	setWindowTitle(isNew ? tr("Add Device") : tr("Edit Device"));
 
 	m_form = new QFormLayout(this);
+	m_form->setContentsMargins(20, 18, 20, 16);
+	m_form->setHorizontalSpacing(14);
+	m_form->setVerticalSpacing(10);
+	m_form->setLabelAlignment(Qt::AlignRight | Qt::AlignVCenter);
 	m_name = new QLineEdit(config.name, this);
 	m_name->setObjectName(QStringLiteral("deviceName"));
 	m_name->setPlaceholderText(tr("Shown in the list; the address when left empty"));
@@ -40,7 +45,7 @@ DeviceDialog::DeviceDialog(const DeviceConfig &config, QWidget *parent) : QDialo
 	m_form->addRow(tr("User"), m_user);
 	m_userHint = new QLabel(this);
 	m_userHint->setWordWrap(true);
-	m_userHint->setEnabled(false); // the quiet colour of a note
+	m_userHint->setObjectName(QStringLiteral("hint")); // the quiet colour of a note
 	m_form->addRow(QString(), m_userHint);
 
 	m_password = new QLineEdit(this);
@@ -51,6 +56,8 @@ DeviceDialog::DeviceDialog(const DeviceConfig &config, QWidget *parent) : QDialo
 	m_form->addRow(tr("Password"), m_password);
 
 	auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, this);
+	buttons->button(QDialogButtonBox::Ok)->setText(isNew ? tr("Add") : tr("Save"));
+	buttons->setContentsMargins(0, 8, 0, 0);
 	connect(buttons, &QDialogButtonBox::accepted, this, &DeviceDialog::accept);
 	connect(buttons, &QDialogButtonBox::rejected, this, &DeviceDialog::reject);
 	m_form->addRow(buttons);

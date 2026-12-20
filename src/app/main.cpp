@@ -1,5 +1,6 @@
 #include "mainwindow.h"
 #include "sessionwindow.h"
+#include "theme.h"
 
 #include "core/cmdline.h"
 #include "core/driverregistry.h"
@@ -17,6 +18,8 @@ int main(int argc, char *argv[])
 	QCoreApplication::setOrganizationName(QStringLiteral("kvmux"));
 	QCoreApplication::setApplicationName(QStringLiteral("kvmux"));
 	QCoreApplication::setApplicationVersion(QStringLiteral("0.1.0"));
+
+	Theme::instance()->install(&app);
 
 	QCommandLineParser parser;
 	parser.setApplicationDescription(QStringLiteral("IP KVM viewer and controller."));

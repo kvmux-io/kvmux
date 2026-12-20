@@ -1,7 +1,9 @@
 #include "mainwindow.h"
 
+#include "devicedelegate.h"
 #include "devicedialog.h"
 #include "sessionwindow.h"
+#include "theme.h"
 
 #include "core/driverregistry.h"
 
@@ -15,29 +17,62 @@
 #include <QListWidget>
 #include <QMessageBox>
 #include <QStatusBar>
-#include <QToolBar>
+#include <QActionGroup>
+#include <QHBoxLayout>
+#include <QPushButton>
+#include <QVBoxLayout>
 
 using namespace kvmux;
 
 MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent)
 {
 	setWindowTitle(QStringLiteral("kvmux"));
-	resize(520, 420);
+	resize(640, 520);
 
-	m_list = new QListWidget(this);
+	auto *page = new QWidget(this);
+	auto *layout = new QVBoxLayout(page);
+	layout->setContentsMargins(18, 16, 18, 8);
+	layout->setSpacing(12);
+
+	// The heading, and what can be done with the list, in one row.
+	auto *top = new QHBoxLayout;
+	top->setSpacing(8);
+	auto *heading = new QVBoxLayout;
+	heading->setSpacing(0);
+	auto *title = new QLabel(tr("Devices"), page);
+	title->setObjectName(QStringLiteral("title"));
+	QFont titleFont = title->font();
+	titleFont.setPointSizeF(titleFont.pointSizeF() * 1.7);
+	title->setFont(titleFont);
+	m_subtitle = new QLabel(page);
+	m_subtitle->setObjectName(QStringLiteral("subtitle"));
+	heading->addWidget(title);
+	heading->addWidget(m_subtitle);
+	top->addLayout(heading, 1);
+	const auto button = [&](const QString &text, const char *name, void (MainWindow::*slot)()) {
+		auto *made = new QPushButton(text, page);
+		made->setObjectName(QLatin1String(name));
+		made->setAutoDefault(false);
+		connect(made, &QPushButton::clicked, this, slot);
+		top->addWidget(made, 0, Qt::AlignBottom);
+		return made;
+	};
+	m_remove = button(tr("Remove"), "danger", &MainWindow::removeDevice);
+	m_edit = button(tr("Edit..."), "editDevice", &MainWindow::editDevice);
+	button(tr("Add..."), "addDevice", &MainWindow::addDevice);
+	m_connect = button(tr("Connect"), "primary", &MainWindow::connectDevice);
+	layout->addLayout(top);
+
+	m_list = new QListWidget(page);
 	m_list->setObjectName(QStringLiteral("deviceList"));
-	m_list->setAlternatingRowColors(true);
-	m_list->setSpacing(2);
-	setCentralWidget(m_list);
-
-	QToolBar *bar = addToolBar(tr("Devices"));
-	bar->setMovable(false);
-	bar->setToolButtonStyle(Qt::ToolButtonTextOnly);
-	m_connect = bar->addAction(tr("Connect"), this, &MainWindow::connectDevice);
-	bar->addSeparator();
-	bar->addAction(tr("Add..."), this, &MainWindow::addDevice);
-	m_edit = bar->addAction(tr("Edit..."), this, &MainWindow::editDevice);
-	m_remove = bar->addAction(tr("Remove"), this, &MainWindow::removeDevice);
+	m_list->setItemDelegate(new DeviceDelegate(m_list));
+	m_list->setMouseTracking(true); // for the cards' hover
+	m_list->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
+	m_list->setContextMenuPolicy(Qt::CustomContextMenu);
+	connect(m_list, &QListWidget::customContextMenuRequested, this, &MainWindow::showDeviceMenu);
+	layout->addWidget(m_list, 1);
+	setCentralWidget(page);
+	connect(Theme::instance(), &Theme::changed, m_list->viewport(), qOverload<>(&QWidget::update));
 
 	connect(m_list, &QListWidget::itemActivated, this, &MainWindow::connectDevice);
 	connect(m_list, &QListWidget::itemSelectionChanged, this, &MainWindow::updateActions);
@@ -47,6 +82,7 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent)
 		statusBar()->showMessage(tr("The password of %1 could not be read: %2").arg(name, error), 8000);
 	});
 	statusBar()->showMessage(m_store.path());
+	buildViewMenu();
 	buildAgentsMenu();
 	refresh();
 }
@@ -57,25 +93,38 @@ void MainWindow::refresh()
 	m_list->clear();
 	for (const DeviceConfig &config : m_store.devices()) {
 		QString state;
+		DeviceDelegate::State shown = DeviceDelegate::Idle;
 		if (const Session *session = m_manager.session(config.id)) {
 			switch (session->device()->state()) {
-			case Device::State::Connecting: state = tr("connecting"); break;
-			case Device::State::Connected: state = tr("connected"); break;
-			case Device::State::Failed: state = tr("failed: %1").arg(session->device()->stateMessage()); break;
+			case Device::State::Connecting: state = tr("connecting"); shown = DeviceDelegate::Connecting; break;
+			case Device::State::Connected: state = tr("connected"); shown = DeviceDelegate::Connected; break;
+			case Device::State::Failed: state = tr("failed: %1").arg(session->device()->stateMessage()); shown = DeviceDelegate::Failed; break;
 			case Device::State::Disconnected: break;
 			}
-			if (session->agentAttached())
+			if (session->agentAttached()) {
 				state += state.isEmpty() ? tr("in use by an agent") : tr(", in use by an agent");
+				if (shown == DeviceDelegate::Connected)
+					shown = DeviceDelegate::Agent;
+			}
 		}
+		// The plain text is what assistive tools and tests read; the card is painted from the rest.
 		auto *item = new QListWidgetItem(
 			QStringLiteral("%1\n%2%3").arg(config.name, config.url.toString(), state.isEmpty() ? QString() : QStringLiteral("   -   ") + state), m_list);
-		item->setData(Qt::UserRole, config.id);
+		const DriverRegistry::Driver *driver = DriverRegistry::instance().driver(config.driver);
+		item->setData(DeviceDelegate::IdRole, config.id);
+		item->setData(DeviceDelegate::NameRole, config.name);
+		item->setData(DeviceDelegate::DetailRole, QStringLiteral("%1  ·  %2").arg(config.url.toString(QUrl::RemoveScheme).mid(2), driver ? driver->title : config.driver));
+		item->setData(DeviceDelegate::StateRole, int(shown));
+		item->setData(DeviceDelegate::StateTextRole, state);
 		if (config.id == selected)
 			m_list->setCurrentItem(item);
 	}
+	const int count = int(m_store.devices().size());
+	m_subtitle->setText(count ? tr("%n saved", nullptr, count) : tr("None yet"));
 	if (m_list->count() == 0) {
-		auto *hint = new QListWidgetItem(tr("No devices yet. Use Add... to enter your first KVM."), m_list);
+		auto *hint = new QListWidgetItem(tr("No devices yet.\nAdd... enters your first KVM."), m_list);
 		hint->setFlags(Qt::NoItemFlags);
+		hint->setData(DeviceDelegate::StateRole, int(DeviceDelegate::Hint));
 	}
 	updateActions();
 }
@@ -83,7 +132,7 @@ void MainWindow::refresh()
 QString MainWindow::selectedId() const
 {
 	const QListWidgetItem *item = m_list->currentItem();
-	return item ? item->data(Qt::UserRole).toString() : QString();
+	return item ? item->data(DeviceDelegate::IdRole).toString() : QString();
 }
 
 void MainWindow::updateActions()
@@ -175,6 +224,35 @@ void MainWindow::showSession(Session *session)
 	m_windows.insert(session->id(), window);
 	connect(window, &SessionWindow::configChanged, this, [this](const DeviceConfig &changed) { m_store.save(changed); });
 	window->show();
+}
+
+void MainWindow::showDeviceMenu(const QPoint &position)
+{
+	QListWidgetItem *item = m_list->itemAt(position);
+	if (!item || item->data(DeviceDelegate::IdRole).toString().isEmpty())
+		return;
+	m_list->setCurrentItem(item);
+	QMenu menu(this);
+	menu.addAction(tr("Connect"), this, &MainWindow::connectDevice);
+	menu.addAction(tr("Edit..."), this, &MainWindow::editDevice);
+	menu.addSeparator();
+	menu.addAction(tr("Remove"), this, &MainWindow::removeDevice);
+	menu.exec(m_list->viewport()->mapToGlobal(position));
+}
+
+void MainWindow::buildViewMenu()
+{
+	QMenu *appearance = menuBar()->addMenu(tr("View"))->addMenu(tr("Appearance"));
+	auto *group = new QActionGroup(this);
+	const std::pair<QString, Theme::Choice> choices[] = {
+		{tr("As the System"), Theme::Choice::System}, {tr("Light"), Theme::Choice::Light}, {tr("Dark"), Theme::Choice::Dark}};
+	for (const auto &[title, choice] : choices) {
+		QAction *action = appearance->addAction(title);
+		action->setCheckable(true);
+		action->setChecked(Theme::instance()->choice() == choice);
+		group->addAction(action);
+		connect(action, &QAction::triggered, this, [choice] { Theme::instance()->setChoice(choice); });
+	}
 }
 
 void MainWindow::buildAgentsMenu()

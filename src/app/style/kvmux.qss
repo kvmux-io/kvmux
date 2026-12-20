@@ -1,0 +1,67 @@
+/* kvmux's look. The colours come from Theme (theme.cpp): each @name is replaced by the value of
+   the active scheme, dark or light. Sizes are in px; Qt scales them with the screen. No font sizes
+   here: each system has its own, and larger text is set in code as a multiple of it. */
+
+QWidget { color: @text; }
+QMainWindow, QDialog { background: @window; }
+QToolTip { background: @raised; color: @text; border: 1px solid @border; padding: 4px 8px; border-radius: 6px; }
+
+/* Menus */
+QMenuBar { background: @window; border-bottom: 1px solid @border; padding: 2px 6px; }
+QMenuBar::item { background: transparent; padding: 5px 10px; border-radius: 6px; }
+QMenuBar::item:selected, QMenuBar::item:pressed { background: @raised; }
+QMenu { background: @surface; border: 1px solid @border; border-radius: 8px; padding: 6px; }
+QMenu::item { padding: 6px 28px 6px 12px; border-radius: 6px; }
+QMenu::item:selected { background: @accent; color: @onAccent; }
+QMenu::item:disabled { color: @faint; }
+QMenu::separator { height: 1px; background: @border; margin: 6px 8px; }
+QMenu::indicator { width: 14px; height: 14px; margin-left: 6px; }
+
+/* Buttons */
+QPushButton, QToolButton {
+	background: @raised; border: 1px solid @border; border-radius: 7px; padding: 6px 14px; min-height: 18px;
+}
+QPushButton:hover, QToolButton:hover { background: @hover; }
+QPushButton:pressed, QToolButton:pressed { background: @border; }
+QPushButton:disabled, QToolButton:disabled { color: @faint; background: transparent; }
+QPushButton:default, QPushButton#primary {
+	background: @accent; color: @onAccent; border: 1px solid @accent; font-weight: 600;
+}
+QPushButton:default:hover, QPushButton#primary:hover { background: @accentHover; border-color: @accentHover; }
+QPushButton:default:disabled, QPushButton#primary:disabled { background: @raised; color: @faint; border-color: @border; }
+QPushButton#danger:hover { background: @danger; border-color: @danger; color: white; }
+QToolButton::menu-indicator { image: none; }
+
+/* Fields */
+QLineEdit, QComboBox {
+	background: @surface; border: 1px solid @border; border-radius: 7px; padding: 6px 9px; min-height: 18px;
+	selection-background-color: @accent; selection-color: @onAccent;
+}
+QLineEdit:focus, QComboBox:focus { border-color: @accent; }
+QLineEdit:disabled, QComboBox:disabled { color: @faint; }
+QComboBox::drop-down { border: none; width: 24px; }
+QComboBox QAbstractItemView {
+	background: @surface; border: 1px solid @border; border-radius: 8px; padding: 4px; outline: none;
+	selection-background-color: @accent; selection-color: @onAccent;
+}
+QLabel#hint, QLabel#subtitle { color: @secondary; }
+QLabel#title { font-weight: 600; }
+
+/* The device list: the rows are painted by DeviceDelegate */
+QListWidget#deviceList { background: transparent; border: none; outline: none; }
+
+/* Status bars */
+QStatusBar { background: @window; border-top: 1px solid @border; color: @secondary; }
+QStatusBar::item { border: none; }
+QStatusBar QLabel { color: @secondary; padding: 2px 6px; }
+
+/* Scroll bars */
+QScrollBar:vertical { background: transparent; width: 10px; margin: 2px; }
+QScrollBar::handle:vertical { background: @border; border-radius: 3px; min-height: 28px; }
+QScrollBar::handle:vertical:hover { background: @faint; }
+QScrollBar::add-line, QScrollBar::sub-line, QScrollBar::add-page, QScrollBar::sub-page { background: transparent; height: 0; width: 0; }
+
+/* The bar at the screen edge in full screen */
+FullScreenBar { background: @surface; border: 1px solid @border; border-radius: 0; }
+FullScreenBar QToolButton { background: transparent; border: none; padding: 5px 10px; }
+FullScreenBar QToolButton:hover { background: @hover; }

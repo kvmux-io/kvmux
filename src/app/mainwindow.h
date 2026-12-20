@@ -14,6 +14,7 @@ class QAction;
 class QLabel;
 class QListWidget;
 class QListWidgetItem;
+class QPushButton;
 class SessionWindow;
 
 // The device list: add, edit, remove, and open a window on each. Several can be open at once.
@@ -33,12 +34,15 @@ private:
 	void showSession(kvmux::Session *session);
 	void updateActions();
 	void buildAgentsMenu();
+	void buildViewMenu();
+	void showDeviceMenu(const QPoint &position);
 	void applyAgentSettings();
 
 	kvmux::DeviceStore m_store;
 	kvmux::SecretStore m_secrets;
 	QListWidget *m_list = nullptr;
-	QAction *m_connect = nullptr, *m_edit = nullptr, *m_remove = nullptr;
+	QPushButton *m_connect = nullptr, *m_edit = nullptr, *m_remove = nullptr;
+	QLabel *m_subtitle = nullptr;
 	kvmux::SessionManager m_manager{&m_store, &m_secrets};
 	kvmux::McpServer m_mcp{&m_manager};
 	kvmux::McpHttpServer m_http{&m_mcp};

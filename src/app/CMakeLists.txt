@@ -5,6 +5,8 @@ qt_add_executable(kvmux WIN32 MACOSX_BUNDLE
 	sessionwindow.h sessionwindow.cpp
 	videoview.h videoview.cpp
 	controlbanner.h controlbanner.cpp
+	theme.h theme.cpp
+	devicedelegate.h devicedelegate.cpp
 	videosurface.h videosurface.cpp
 	gpuimport.h gpuimport.cpp
 	keygrab.h keygrab.cpp
@@ -26,4 +28,5 @@ endif()
 # The shaders, baked ahead: see shaders/README.md.
 qt_add_resources(kvmux "shaders" PREFIX "/shaders" BASE shaders
 	FILES shaders/picture.vert.qsb shaders/picture.frag.qsb)
+qt_add_resources(kvmux "style" PREFIX "/style" BASE style FILES style/kvmux.qss)
 kvmux_deploy_runtime(kvmux)
