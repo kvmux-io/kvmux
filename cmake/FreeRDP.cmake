@@ -21,10 +21,10 @@ if(NOT KVMUX_RDP STREQUAL "OFF")
 		add_library(kvmux_freerdp INTERFACE)
 		add_library(kvmux::freerdp ALIAS kvmux_freerdp)
 		target_link_libraries(kvmux_freerdp INTERFACE freerdp-client freerdp winpr)
-		# A package often has only release and debug builds: release for the others.
-		set_target_properties(freerdp-client freerdp winpr PROPERTIES
-			MAP_IMPORTED_CONFIG_RELWITHDEBINFO Release MAP_IMPORTED_CONFIG_MINSIZEREL Release)
 		if(WIN32)
+			# A package there has only release and debug builds: release for the others.
+			set_target_properties(freerdp-client freerdp winpr PROPERTIES
+				MAP_IMPORTED_CONFIG_RELWITHDEBINFO Release MAP_IMPORTED_CONFIG_MINSIZEREL Release)
 			# FreeRDP's own DLLs and the ones they need (OpenSSL, zlib...) lie together.
 			get_target_property(_kvmux_freerdp_dll freerdp IMPORTED_LOCATION_RELEASE)
 			if(_kvmux_freerdp_dll)
