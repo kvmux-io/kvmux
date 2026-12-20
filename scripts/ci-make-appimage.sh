@@ -1,0 +1,103 @@
+#!/bin/bash
+# SPDX-License-Identifier: Apache-2.0
+# Makes the Linux AppImage: one file that holds kvmux, Qt, FFmpeg, FreeRDP and every other
+# library that a Linux system cannot be counted on to have.
+#
+#   ci-make-appimage.sh STAGE QT_DIR OUT.AppImage
+#
+# STAGE is kvmux as it installs (cmake --install, with bin, lib and share), QT_DIR the Qt kit.
+#
+# Left to the system, as is usual for AppImages: the C library, the graphics drivers and the
+# other libraries of the AppImage project's exclude list, and beside those GLib (a second copy
+# would not find the system's own add-ons) and OpenSSL 3 (so that the system's security updates
+# reach kvmux). The result runs on systems as new as the one it was built on, or newer.
+#
+# In the AppImage, "cli" as the first argument runs kvmux-cli with the rest:
+#   kvmux-x86_64.AppImage cli devices
+set -euo pipefail
+stage=$(realpath "${1:?usage: ci-make-appimage.sh STAGE QT_DIR OUT.AppImage}")
+qt=$(realpath "${2:?}")
+out=$(realpath -m "${3:?}")
+source=$(cd "$(dirname "$0")/.." && pwd)
+
+# The tool that packs the folder, the small program put in front of it, and the list of
+# libraries to leave to the system: each a fixed version, checked by its hash.
+tool_url=https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage
+tool_sha256=ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0
+runtime_url=https://github.com/AppImage/type2-runtime/releases/download/20251108/runtime-x86_64
+runtime_sha256=2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d
+exclude_url=https://raw.githubusercontent.com/AppImageCommunity/pkg2appimage/15a64c20dc23a0154622ba25829364323903b6b5/excludelist
+exclude_sha256=50db0f894f34b169c47a5cbc0c17dbab61e9edebca5bc8269a1e6ac1bf4bdad9
+
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+fetch() { # fetch URL SHA256 FILE
+	curl -fsSL "$1" -o "$3"
+	echo "$2  $3" | sha256sum -c - > /dev/null
+}
+fetch $tool_url $tool_sha256 "$work/appimagetool"
+fetch $runtime_url $runtime_sha256 "$work/runtime"
+fetch $exclude_url $exclude_sha256 "$work/excludelist"
+chmod +x "$work/appimagetool"
+{
+	sed -e 's/[[:space:]]*#.*//' -e '/^$/d' "$work/excludelist"
+	printf '%s\n' libglib-2.0.so.0 libgobject-2.0.so.0 libgio-2.0.so.0 libgmodule-2.0.so.0 libssl.so.3 libcrypto.so.3
+} > "$work/system-libraries"
+
+app=$work/kvmux.AppDir
+mkdir -p "$app/usr/plugins"
+cp -a "$stage/bin" "$stage/lib" "$stage/share" "$app/usr/"
+cp "$source/LICENSE" "$source/NOTICE" "$app/usr/share/"
+
+# Qt's plugins: the window systems, TLS, picture formats, and what makes file dialogs and
+# input methods the desktop's own. Not the ones for screens without a desktop, and not the
+# GTK theme, which would bring all of GTK along.
+for group in platforms xcbglintegrations wayland-decoration-client wayland-graphics-integration-client \
+	wayland-shell-integration tls imageformats iconengines platformthemes platforminputcontexts; do
+	if [ -d "$qt/plugins/$group" ]; then cp -a "$qt/plugins/$group" "$app/usr/plugins/"; fi
+done
+rm -f "$app"/usr/plugins/platforms/libq{eglfs,linuxfb,minimalegl,vnc,vkkhrdisplay}.so \
+	"$app"/usr/plugins/platformthemes/libqgtk3.so "$app"/usr/plugins/*/*.debug
+printf '[Paths]\nPrefix = ..\n' > "$app/usr/bin/qt.conf"
+
+# Every library that the programs, the plugins and the libraries themselves need, until nothing
+# new turns up.
+while :; do
+	added=0
+	while IFS= read -r file; do
+		while read -r name _ path _; do
+			case "$path" in
+			/*) ;;
+			not) echo "ci-make-appimage.sh: $file needs $name, which is nowhere"; exit 1 ;;
+			*) continue ;;
+			esac
+			if [ -e "$app/usr/lib/$name" ] || grep -qxF "$name" "$work/system-libraries"; then continue; fi
+			cp -L "$path" "$app/usr/lib/$name"
+			added=1
+		done < <(LD_LIBRARY_PATH="$app/usr/lib:$qt/lib" ldd "$file" 2> /dev/null | grep '=>')
+	done < <(find "$app/usr" -type f \( -name '*.so' -o -name '*.so.*' -o -path '*/usr/bin/kvmux*' \))
+	[ $added = 1 ] || break
+done
+# The copied libraries find each other beside themselves.
+if command -v patchelf > /dev/null; then
+	find "$app/usr/lib" -maxdepth 1 -type f -name '*.so*' -exec patchelf --set-rpath '$ORIGIN' {} \;
+fi
+
+cat > "$app/AppRun" <<'RUN'
+#!/bin/sh
+here=$(dirname "$(readlink -f "$0")")
+if [ "${1:-}" = cli ]; then
+	shift
+	exec "$here/usr/bin/kvmux-cli" "$@"
+fi
+exec "$here/usr/bin/kvmux" "$@"
+RUN
+chmod +x "$app/AppRun"
+cp "$app/usr/share/applications/io.kvmux.kvmux.desktop" "$app/"
+cp "$app/usr/share/icons/hicolor/256x256/apps/kvmux.png" "$app/kvmux.png"
+ln -s kvmux.png "$app/.DirIcon"
+
+mkdir -p "$(dirname "$out")"
+ARCH=x86_64 "$work/appimagetool" --appimage-extract-and-run --no-appstream --runtime-file "$work/runtime" "$app" "$out"
+ls -l "$out"
+du -sh "$app/usr/lib" "$app/usr/plugins"

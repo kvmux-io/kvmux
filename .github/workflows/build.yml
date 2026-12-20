@@ -34,8 +34,10 @@ env:
   QT_VERSION: '6.12.1'
 
 jobs:
+  # Built on the oldest Ubuntu the build machines offer: the AppImage runs on systems as new as
+  # the one it was built on, or newer.
   linux:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -44,12 +46,14 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y ninja-build pkg-config nasm libva-dev libdrm-dev libssl-dev \
-            libsecret-1-dev libxkbcommon-dev libgl1-mesa-dev zlib1g-dev
+            libsecret-1-dev libxkbcommon-dev libgl1-mesa-dev zlib1g-dev patchelf \
+            libxcb-cursor0 libxkbcommon-x11-0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-render-util0 \
+            libxcb-shape0 libxcb-xkb1 libxcb-xinerama0 libwayland-cursor0 libwayland-egl1
       - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         id: deps
         with:
           path: ~/deps
-          key: deps-linux-${{ runner.arch }}-${{ hashFiles('scripts/ci-build-ffmpeg.sh', 'scripts/ci-build-freerdp.sh') }}
+          key: deps-linux-${{ runner.os }}22-${{ runner.arch }}-${{ hashFiles('scripts/ci-build-ffmpeg.sh', 'scripts/ci-build-freerdp.sh') }}
       - name: FFmpeg and FreeRDP
         if: steps.deps.outputs.cache-hit != 'true'
         run: |
@@ -68,27 +72,23 @@ jobs:
           cmake --build --preset unix
       - name: Run it once
         run: ./build/unix/bin/kvmux-cli devices
-      # The programs, the desktop entry and the icons as they install, with FFmpeg and FreeRDP in
-      # lib beside them. Qt is not in it yet: a system needs Qt 6.12 to run this.
-      - name: Package
+      # One file that runs on its own: kvmux as it installs, with Qt, FFmpeg, FreeRDP and the
+      # other libraries it needs inside (scripts/ci-make-appimage.sh says which are left out).
+      - name: AppImage
         run: |
-          cmake --install build/unix --prefix stage/kvmux --strip
-          mkdir -p stage/kvmux/lib
-          cp -a "$HOME"/deps/lib/lib{avcodec,avutil,swscale,winpr3,freerdp3,freerdp-client3}.so* stage/kvmux/lib/
-          cp LICENSE NOTICE stage/kvmux/
-          # It must run with the libraries inside it, so the built ones step aside for the try.
+          cmake --install build/unix --prefix stage --strip
+          mkdir -p stage/lib
+          cp -a "$HOME"/deps/lib/lib{avcodec,avutil,swscale,winpr3,freerdp3,freerdp-client3}.so.* stage/lib/
+          scripts/ci-make-appimage.sh stage "$QT_ROOT_DIR" "$PWD/kvmux-x86_64.AppImage"
+          # It must run with nothing but itself: no Qt, no built libraries, no search paths.
           mv "$HOME/deps" "$HOME/deps.aside"
-          LD_LIBRARY_PATH="$QT_ROOT_DIR/lib" stage/kvmux/bin/kvmux-cli devices
-          if LD_LIBRARY_PATH="$QT_ROOT_DIR/lib" ldd stage/kvmux/bin/kvmux stage/kvmux/bin/kvmux-cli | grep -E 'not found|/deps'; then
-            echo "The package still uses a library from this machine"; exit 1
-          fi
+          env -i HOME="$HOME" PATH=/usr/bin:/bin ./kvmux-x86_64.AppImage --appimage-extract-and-run cli devices
+          env -i HOME="$HOME" PATH=/usr/bin:/bin QT_QPA_PLATFORM=offscreen ./kvmux-x86_64.AppImage --appimage-extract-and-run --version
           mv "$HOME/deps.aside" "$HOME/deps"
-          ls -l stage/kvmux/lib
-          tar -czf kvmux-linux-x64.tar.gz -C stage kvmux
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: kvmux-linux-x64
-          path: kvmux-linux-x64.tar.gz
+          path: kvmux-x86_64.AppImage
 
   # Windows, once for x64 and once for ARM64, each built on a machine of its own kind.
   windows:
