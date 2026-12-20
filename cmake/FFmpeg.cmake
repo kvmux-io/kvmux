@@ -84,7 +84,7 @@ function(kvmux_deploy_runtime target)
 	endforeach()
 	if(WIN32 AND TARGET Qt6::windeployqt)
 		add_custom_command(TARGET ${target} POST_BUILD
-			COMMAND Qt6::windeployqt --no-translations --no-compiler-runtime --no-system-d3d-compiler
+			COMMAND Qt6::windeployqt --no-translations --no-compiler-runtime --no-system-d3d-compiler --no-system-dxc-compiler
 				--no-opengl-sw $<TARGET_FILE:${target}>
 			VERBATIM)
 	endif()
