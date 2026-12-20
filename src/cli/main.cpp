@@ -166,6 +166,11 @@ int main(int argc, char *argv[])
 			err << "No saved device named " << parser.value(QStringLiteral("device")) << Qt::endl;
 			return 2;
 		}
+		QString settingError;
+		if (!applySettings(parser, &*config, &settingError)) {
+			err << settingError << Qt::endl;
+			return 2;
+		}
 		saved = true;
 	}
 	if (!config) {

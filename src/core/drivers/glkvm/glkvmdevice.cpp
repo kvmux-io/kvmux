@@ -135,6 +135,31 @@ void GlkvmDevice::onLoginFinished(QNetworkReply *reply)
 		return;
 	}
 
+	// The compression is a setting of the device, for all its clients. Change it only when this
+	// device's configuration asks for one.
+	const QString wanted = config().extra.value(QStringLiteral("video")).toString().trimmed().toLower();
+	const int format = wanted == QLatin1String("h264") ? 0 : wanted == QLatin1String("h265") ? 1 : -1;
+	if (format < 0) {
+		openSession();
+		return;
+	}
+	QNetworkRequest request(apiUrl(QStringLiteral("/api/streamer/set_params?video_format=%1").arg(format)));
+	request.setRawHeader("Cookie", "auth_token=" + m_token);
+	request.setTransferTimeout(10000);
+	QNetworkReply *setting = m_network->post(request, QByteArray());
+	allowSelfSigned(setting);
+	connect(setting, &QNetworkReply::finished, this, [this, setting, wanted] {
+		setting->deleteLater();
+		if (state() != State::Connecting)
+			return;
+		if (setting->error() != QNetworkReply::NoError)
+			qCWarning(lcGlkvm).noquote() << config().name << "did not take the video format" << wanted << ":" << setting->errorString();
+		openSession();
+	});
+}
+
+void GlkvmDevice::openSession()
+{
 	setState(State::Connecting, tr("Opening the session"));
 	m_session = openSocket(QStringLiteral("/api/ws?stream=1"));
 	connect(m_session, &QWebSocket::connected, this, [this] {
@@ -236,9 +261,12 @@ void GlkvmDevice::onMediaBinary(const QByteArray &message)
 	if (message.size() < 3 || message.at(0) != 1)
 		return;
 	VideoPacket packet;
-	packet.codec = Codec::H264;
 	packet.keyframe = message.at(1) != 0;
 	packet.data = message.mid(2);
+	// A device set to H.265 still announces "h264": look at each key frame to know which it is.
+	if (packet.keyframe)
+		m_codec = annexBCodec(packet.data);
+	packet.codec = m_codec;
 	emit videoPacket(packet);
 }
 

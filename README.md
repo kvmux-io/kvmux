@@ -8,7 +8,7 @@ the MCP server are still to come.
 
 | Device type | Driver | Notes |
 |---|---|---|
-| GL.iNet Comet (GLKVM firmware) | `glkvm` | H.264, decoded on the GPU |
+| GL.iNet Comet (GLKVM firmware) | `glkvm` | H.264 or H.265, whichever the device is set to. The setting `video` (`h264` or `h265`) changes the device to that, for all its users. |
 | Proxmox VE guest console | `proxmox` | The console of one VM or container (VNC through the Proxmox API). Log in with a user such as `root@pam`, or with an API token: `user@realm!token` as the user and the token's secret as the password. Pasted text is typed with a US keyboard layout. |
 
 ## Layout

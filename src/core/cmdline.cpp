@@ -41,14 +41,8 @@ std::optional<DeviceConfig> deviceFromOptions(const QCommandLineParser &parser, 
 		return std::nullopt;
 	}
 	config.user = parser.isSet(QStringLiteral("user")) ? parser.value(QStringLiteral("user")) : driver->defaultUser;
-	for (const QString &setting : parser.values(QStringLiteral("set"))) {
-		const qsizetype equals = setting.indexOf(QLatin1Char('='));
-		if (equals <= 0) {
-			*error = QStringLiteral("--set wants key=value, not %1").arg(setting);
-			return std::nullopt;
-		}
-		config.extra.insert(setting.left(equals), setting.mid(equals + 1));
-	}
+	if (!applySettings(parser, &config, error))
+		return std::nullopt;
 	config.verifyTls = !parser.isSet(QStringLiteral("insecure"));
 
 	const QString passwordFile = parser.value(QStringLiteral("password-file"));
@@ -63,6 +57,19 @@ std::optional<DeviceConfig> deviceFromOptions(const QCommandLineParser &parser, 
 		config.password = qEnvironmentVariable("KVMUX_PASSWORD");
 	}
 	return config;
+}
+
+bool applySettings(const QCommandLineParser &parser, DeviceConfig *config, QString *error)
+{
+	for (const QString &setting : parser.values(QStringLiteral("set"))) {
+		const qsizetype equals = setting.indexOf(QLatin1Char('='));
+		if (equals <= 0) {
+			*error = QStringLiteral("--set wants key=value, not %1").arg(setting);
+			return false;
+		}
+		config->extra.insert(setting.left(equals), setting.mid(equals + 1));
+	}
+	return true;
 }
 
 } // namespace kvmux

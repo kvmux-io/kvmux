@@ -53,6 +53,7 @@ private:
 	QWebSocket *openSocket(const QString &path);
 	void sendEvent(const QString &type, const QJsonObject &event);
 	void onLoginFinished(QNetworkReply *reply);
+	void openSession();
 	void openMedia();
 	void onMediaText(const QString &message);
 	void onMediaBinary(const QByteArray &message);
@@ -64,6 +65,7 @@ private:
 	QTimer m_heartbeat;
 	QByteArray m_token;
 	bool m_videoWanted = false;
+	Codec m_codec = Codec::H264;
 };
 
 } // namespace kvmux

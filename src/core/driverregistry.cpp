@@ -42,7 +42,9 @@ void registerBuiltinDrivers()
 	done = true;
 	DriverRegistry::instance().add({QStringLiteral("glkvm"), QStringLiteral("GL.iNet Comet (GLKVM)"),
 		[](const DeviceConfig &config, QObject *parent) -> Device * { return new GlkvmDevice(config, parent); },
-		QStringLiteral("https://192.168.1.50"), QStringLiteral("admin"), {}, {}});
+		QStringLiteral("https://192.168.1.50"), QStringLiteral("admin"), {},
+		{{QStringLiteral("video"), QStringLiteral("Video format"),
+			QStringLiteral("h264 or h265 sets the device to it, for all its users. Empty: as the device is set")}}});
 	DriverRegistry::instance().add({QStringLiteral("proxmox"), QStringLiteral("Proxmox VE console"),
 		[](const DeviceConfig &config, QObject *parent) -> Device * { return new ProxmoxDevice(config, parent); },
 		QStringLiteral("https://pve.example:8006"), QStringLiteral("root@pam"),

@@ -18,6 +18,21 @@ struct VideoPacket {
 	QByteArray data; // H.264 and H.265: Annex B
 };
 
+// Tells H.264 from H.265 by the first unit of an Annex B key frame, for devices that do not say.
+// H.265 key frames begin with a parameter set or a delimiter whose two header bytes no H.264
+// stream has.
+inline Codec annexBCodec(const QByteArray &keyFrame)
+{
+	qsizetype at = 0;
+	while (at < keyFrame.size() && keyFrame.at(at) == 0)
+		++at;
+	if (at < 2 || at + 2 >= keyFrame.size() || keyFrame.at(at) != 1)
+		return Codec::H264;
+	const quint8 first = quint8(keyFrame.at(at + 1)), second = quint8(keyFrame.at(at + 2));
+	const int type = (first >> 1) & 0x3f; // H.265: 32 VPS, 33 SPS, 34 PPS, 35 delimiter
+	return (first & 0x81) == 0 && type >= 32 && type <= 35 && second == 1 ? Codec::H265 : Codec::H264;
+}
+
 enum class MouseButton { Left, Right, Middle, Back, Forward };
 
 // What a device can do. A front end offers only what is set.
