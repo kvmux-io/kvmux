@@ -2,6 +2,7 @@
 
 #include "fullscreenbar.h"
 #include "keygrab.h"
+#include "videosurface.h"
 #include "videoview.h"
 
 #include "core/keymap.h"
@@ -48,6 +49,10 @@ SessionWindow::SessionWindow(Device *device, QWidget *parent) : QMainWindow(pare
 	});
 
 	connect(&m_feed, &VideoFeed::frameReady, this, [this] { m_view->showFrame(m_feed.latestFrame()); });
+	// Pictures stay on the GPU that decoded them while the renderer can draw them from there.
+	// KVMUX_ZEROCOPY=0 turns that off, to compare or to get around a driver.
+	m_feed.setKeepOnGpu(qEnvironmentVariable("KVMUX_ZEROCOPY") != QLatin1String("0"));
+	connect(m_view->surface(), &VideoSurface::gpuPicturesUnusable, this, [this] { m_feed.setKeepOnGpu(false); });
 	connect(device, &Device::stateChanged, this, &SessionWindow::updateStatus);
 	connect(device, &Device::stateChanged, this, &SessionWindow::stateChanged);
 	// Queued: the question must not open in the middle of the failing connection.
@@ -215,6 +220,8 @@ void SessionWindow::updateStatus()
 		const double rate = (stats.frames - m_lastFrames) * 1000.0 / elapsed;
 		text += QStringLiteral("   %1x%2   %3 fps   %4").arg(picture.width()).arg(picture.height())
 					.arg(rate, 0, 'f', 0).arg(m_feed.description());
+		if (m_view->surface()->drawsFromGpu())
+			text += tr(", no copy");
 		if (stats.dropped || stats.errors)
 			text += tr("   dropped %1, errors %2").arg(stats.dropped).arg(stats.errors);
 	}

@@ -21,10 +21,20 @@ the MCP server are still to come.
 | `src/cli` | `kvmux-cli`: the core without windows. `snapshot` saves one picture. |
 | `src/app` | `kvmux`: the GUI. |
 
+## Video
+
+Compressed video is decoded on the GPU where the system offers it (Direct3D 11 or DXVA2,
+VideoToolbox, VAAPI), in software otherwise. The picture is drawn by kvmux's own renderer on Qt's
+drawing interface (Direct3D 11, Metal, OpenGL), which converts the colours in a shader. With
+Direct3D 11 and with VideoToolbox the decoded picture never leaves the GPU; the status line
+then says "no copy". `KVMUX_ZEROCOPY=0` turns that off and `KVMUX_HWDEC=0` decodes in software,
+to compare or to get around a driver.
+
 ## Build
 
 Needs Qt 6.12 or later, CMake, Ninja and a C++20 compiler. FFmpeg (LGPL build) is downloaded on
-Windows and taken from the system (`pkg-config`) on macOS and Linux.
+Windows and taken from the system (`pkg-config`) on macOS and Linux. On Linux, Qt's drawing
+interface also needs the headers of libxkbcommon (Debian and Ubuntu: `libxkbcommon-dev`).
 
 Every build needs `KVMUX_QT_DIR`: the Qt kit to build against, for example
 `C:\Qt\6.x.y\msvc2022_64` (on Windows on ARM: `msvc2022_arm64`). Set it in your environment, or in a `CMakeUserPresets.json` of your own

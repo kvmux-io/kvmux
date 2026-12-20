@@ -9,7 +9,7 @@
 #include <QWidget>
 
 class KeyGrab;
-class QVideoWidget;
+class VideoSurface;
 
 // The picture of one device, and the keyboard and mouse that go to it.
 //
@@ -23,6 +23,7 @@ public:
 
 	void showFrame(const kvmux::VideoFrame &frame);
 	QSize pictureSize() const { return m_pictureSize; }
+	VideoSurface *surface() const { return m_surface; }
 	void releaseAllKeys();
 
 	// A small dot instead of the arrow over the picture: the device's own pointer follows a
@@ -40,15 +41,12 @@ signals:
 
 protected:
 	bool event(QEvent *event) override;
-	bool eventFilter(QObject *watched, QEvent *event) override;
 	bool focusNextPrevChild(bool) override { return false; } // Tab goes to the device
 	void focusInEvent(QFocusEvent *event) override;
 	void focusOutEvent(QFocusEvent *event) override;
 	void resizeEvent(QResizeEvent *event) override;
-	void showEvent(QShowEvent *event) override;
 
 private:
-	void adopt(QWidget *widget);
 	bool handleKey(QKeyEvent *event, bool down);
 	void sendKey(quint16 usage, bool down);
 	bool handleMouse(QEvent *event, const QPointF &position);
@@ -56,7 +54,7 @@ private:
 	void sendPendingMove();
 
 	kvmux::Device *m_device = nullptr;
-	QVideoWidget *m_video = nullptr;
+	VideoSurface *m_surface = nullptr;
 	QSize m_pictureSize;
 	QSet<quint16> m_keysDown;
 	QTimer m_moveTimer;

@@ -2,6 +2,7 @@
 
 extern "C" {
 #include <libavutil/frame.h>
+#include <libavutil/hwcontext.h>
 #include <libavutil/pixfmt.h>
 #include <libswscale/swscale.h>
 }
@@ -28,9 +29,51 @@ VideoFrame::Layout VideoFrame::layout() const
 		return Layout::I420;
 	case AV_PIX_FMT_NV12:
 		return Layout::NV12;
+	case AV_PIX_FMT_D3D11:
+	case AV_PIX_FMT_VIDEOTOOLBOX:
+		return Layout::Gpu;
 	default:
 		return Layout::Invalid;
 	}
+}
+
+VideoFrame::GpuKind VideoFrame::gpuKind() const
+{
+	if (!m_frame)
+		return GpuKind::None;
+	switch (m_frame->format) {
+	case AV_PIX_FMT_D3D11: return GpuKind::D3D11;
+	case AV_PIX_FMT_VIDEOTOOLBOX: return GpuKind::VideoToolbox;
+	default: return GpuKind::None;
+	}
+}
+
+void *VideoFrame::gpuObject() const
+{
+	switch (gpuKind()) {
+	case GpuKind::D3D11: return m_frame->data[0];
+	case GpuKind::VideoToolbox: return m_frame->data[3];
+	default: return nullptr;
+	}
+}
+
+int VideoFrame::gpuIndex() const
+{
+	return gpuKind() == GpuKind::D3D11 ? int(reinterpret_cast<intptr_t>(m_frame->data[1])) : 0;
+}
+
+VideoFrame VideoFrame::downloaded() const
+{
+	if (layout() != Layout::Gpu)
+		return *this;
+	AVFrame *local = av_frame_alloc();
+	if (av_hwframe_transfer_data(local, m_frame.get(), 0) < 0) {
+		av_frame_free(&local);
+		return {};
+	}
+	av_frame_copy_props(local, m_frame.get());
+	VideoFrame result(std::shared_ptr<AVFrame>(local, [](AVFrame *frame) { av_frame_free(&frame); }));
+	return result.layout() == Layout::Invalid ? VideoFrame() : result;
 }
 
 int VideoFrame::planeCount() const
@@ -73,6 +116,8 @@ QImage VideoFrame::toImage() const
 {
 	if (layout() == Layout::Invalid)
 		return {};
+	if (layout() == Layout::Gpu)
+		return downloaded().toImage();
 	if (!m_frame)
 		return m_image;
 	const int w = m_frame->width, h = m_frame->height;

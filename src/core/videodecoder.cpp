@@ -68,6 +68,7 @@ struct VideoDecoder::Impl {
 	mutable std::mutex frameMutex;
 	VideoFrame latest;
 	std::atomic<bool> notified{false};
+	std::atomic<bool> keepOnGpu{false};
 
 	// The decoding thread's own.
 	AVCodecContext *context = nullptr;
@@ -83,6 +84,7 @@ struct VideoDecoder::Impl {
 	void decode(const VideoPacket &packet);
 	AVFrame *normalised(AVFrame *frame);
 	void publish(AVFrame *frame);
+	bool canStayOnGpu(const AVFrame *frame) const;
 	void count(quint64 Stats::*field);
 
 	static AVPixelFormat chooseFormat(AVCodecContext *context, const AVPixelFormat *formats);
@@ -126,6 +128,8 @@ bool VideoDecoder::Impl::open(Codec wanted)
 	context->thread_type = FF_THREAD_SLICE;
 	context->thread_count = 4;
 	context->opaque = this;
+	// Pictures that stay on the GPU are held a little longer (the newest, and the one on screen).
+	context->extra_hw_frames = 4;
 
 	QString label = QString::fromLatin1(decoder->name);
 	hardwareFormat = AV_PIX_FMT_NONE;
@@ -212,6 +216,17 @@ AVFrame *VideoDecoder::Impl::normalised(AVFrame *frame)
 	return target;
 }
 
+// A GPU picture a renderer can use as it is: 8-bit 4:2:0 in the two APIs the renderers know.
+bool VideoDecoder::Impl::canStayOnGpu(const AVFrame *frame) const
+{
+	if (!keepOnGpu || (frame->format != AV_PIX_FMT_D3D11 && frame->format != AV_PIX_FMT_VIDEOTOOLBOX))
+		return false;
+	if (!frame->hw_frames_ctx)
+		return false;
+	const auto *frames = reinterpret_cast<const AVHWFramesContext *>(frame->hw_frames_ctx->data);
+	return frames->sw_format == AV_PIX_FMT_NV12;
+}
+
 void VideoDecoder::Impl::publish(AVFrame *frame)
 {
 	VideoFrame picture(std::shared_ptr<AVFrame>(frame, &freeFrame));
@@ -246,9 +261,13 @@ void VideoDecoder::Impl::decode(const VideoPacket &packet)
 			failed = received != AVERROR(EAGAIN) && received != AVERROR_EOF;
 			break;
 		}
+		if (frame->format == hardwareFormat && canStayOnGpu(frame)) {
+			failuresInARow = 0;
+			publish(frame);
+			continue;
+		}
 		if (frame->format == hardwareFormat) {
-			// The picture is in GPU memory: bring it down. One copy; a zero-copy path to the
-			// screen is a later optimisation.
+			// The picture is in GPU memory, and nobody can draw it from there: bring it down.
 			AVFrame *local = av_frame_alloc();
 			if (av_hwframe_transfer_data(local, frame, 0) < 0) {
 				av_frame_free(&local);
@@ -354,6 +373,8 @@ void VideoDecoder::push(const VideoPacket &packet)
 	}
 	d->wake.notify_one();
 }
+
+void VideoDecoder::setKeepOnGpu(bool keep) { d->keepOnGpu = keep; }
 
 void VideoDecoder::reset()
 {

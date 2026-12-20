@@ -20,6 +20,9 @@ public:
 
 	explicit VideoFeed(Device *device, QObject *parent = nullptr);
 
+	// See VideoDecoder::setKeepOnGpu. Only for a front end whose renderer draws GPU pictures.
+	void setKeepOnGpu(bool keep) { m_decoder.setKeepOnGpu(keep); }
+
 	VideoFrame latestFrame() const;
 	Stats stats() const;
 	// How the pictures are made, for a status line: "h264 (d3d11va)", or "pictures" for a

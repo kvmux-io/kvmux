@@ -16,6 +16,10 @@ qt_add_library(kvmux_core STATIC
 	drivers/glkvm/glkvmdevice.h drivers/glkvm/glkvmdevice.cpp
 	drivers/proxmox/proxmoxdevice.h drivers/proxmox/proxmoxdevice.cpp
 )
+if(WIN32)
+	target_sources(kvmux_core PRIVATE gpu/d3d11share.h gpu/d3d11share.cpp)
+	target_link_libraries(kvmux_core PRIVATE d3d11 dxgi)
+endif()
 target_include_directories(kvmux_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/..)
 target_link_libraries(kvmux_core
 	PUBLIC Qt6::Core Qt6::Gui Qt6::Network Qt6::WebSockets

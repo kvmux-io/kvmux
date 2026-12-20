@@ -1,16 +1,13 @@
 #include "videoview.h"
 
 #include "keygrab.h"
+#include "videosurface.h"
 
 #include "core/keymap.h"
 
 #include <QKeyEvent>
 #include <QMouseEvent>
 #include <QPainter>
-#include <QVideoFrame>
-#include <QVideoFrameFormat>
-#include <QVideoSink>
-#include <QVideoWidget>
 #include <QWheelEvent>
 
 using namespace kvmux;
@@ -37,9 +34,7 @@ VideoView::VideoView(Device *device, QWidget *parent) : QWidget(parent), m_devic
 	setMouseTracking(true);
 	setAttribute(Qt::WA_InputMethodEnabled, false);
 
-	m_video = new QVideoWidget(this);
-	m_video->setAspectRatioMode(Qt::KeepAspectRatio);
-	adopt(m_video);
+	m_surface = new VideoSurface(this);
 
 	// Mouse moves arrive far more often than a device needs: send the newest every few ms.
 	m_moveTimer.setSingleShot(true);
@@ -81,60 +76,18 @@ void VideoView::focusInEvent(QFocusEvent *event)
 	QWidget::focusInEvent(event);
 }
 
-// The video widget draws through child widgets and a window of its own, which would swallow the
-// mouse. Watch them all, so that every mouse event comes to this widget.
-void VideoView::adopt(QWidget *widget)
-{
-	widget->setFocusPolicy(Qt::NoFocus);
-	widget->setMouseTracking(true);
-	widget->removeEventFilter(this);
-	widget->installEventFilter(this);
-	for (QWidget *child : widget->findChildren<QWidget *>(Qt::FindDirectChildrenOnly))
-		adopt(child);
-}
-
-void VideoView::showEvent(QShowEvent *event)
-{
-	adopt(m_video); // it creates its children late
-	QWidget::showEvent(event);
-}
-
 void VideoView::resizeEvent(QResizeEvent *event)
 {
-	m_video->setGeometry(rect());
+	m_surface->setGeometry(rect());
 	QWidget::resizeEvent(event);
 }
 
-// Hands the picture to Qt's video sink, which converts and scales it on the GPU.
 void VideoView::showFrame(const VideoFrame &frame)
 {
 	if (!frame.isValid() || frame.layout() == VideoFrame::Layout::Invalid)
 		return;
 	m_pictureSize = QSize(frame.width(), frame.height());
-
-	QVideoFrameFormat::PixelFormat pixels = QVideoFrameFormat::Format_YUV420P;
-	if (frame.layout() == VideoFrame::Layout::NV12)
-		pixels = QVideoFrameFormat::Format_NV12;
-	else if (frame.layout() == VideoFrame::Layout::BGRX)
-		pixels = QVideoFrameFormat::Format_BGRX8888;
-	QVideoFrameFormat format(m_pictureSize, pixels);
-	if (frame.layout() != VideoFrame::Layout::BGRX) {
-		format.setColorSpace(QVideoFrameFormat::ColorSpace_BT709);
-		format.setColorRange(frame.fullRange() ? QVideoFrameFormat::ColorRange_Full : QVideoFrameFormat::ColorRange_Video);
-	}
-	QVideoFrame target(format);
-	if (!target.map(QVideoFrame::WriteOnly))
-		return;
-	for (int plane = 0; plane < frame.planeCount() && plane < target.planeCount(); ++plane) {
-		const uchar *from = frame.plane(plane);
-		uchar *to = target.bits(plane);
-		const int fromStride = frame.stride(plane), toStride = target.bytesPerLine(plane);
-		const int bytes = qMin(fromStride, toStride);
-		for (int row = 0; row < frame.planeHeight(plane); ++row)
-			memcpy(to + qsizetype(row) * toStride, from + qsizetype(row) * fromStride, size_t(bytes));
-	}
-	target.unmap();
-	m_video->videoSink()->setVideoFrame(target);
+	m_surface->setFrame(frame);
 }
 
 // Where the picture is inside the widget: fitted, centred, bars on two sides.
@@ -176,27 +129,6 @@ bool VideoView::event(QEvent *event)
 		break;
 	}
 	return QWidget::event(event);
-}
-
-bool VideoView::eventFilter(QObject *watched, QEvent *event)
-{
-	auto *widget = qobject_cast<QWidget *>(watched);
-	if (!widget)
-		return false;
-	switch (event->type()) {
-	case QEvent::MouseMove:
-	case QEvent::MouseButtonPress:
-	case QEvent::MouseButtonRelease:
-	case QEvent::MouseButtonDblClick:
-		return handleMouse(event, widget->mapTo(this, static_cast<QMouseEvent *>(event)->position()));
-	case QEvent::Wheel:
-		return handleMouse(event, widget->mapTo(this, static_cast<QWheelEvent *>(event)->position()));
-	case QEvent::ChildAdded:
-		adopt(m_video);
-		return false;
-	default:
-		return false;
-	}
 }
 
 bool VideoView::handleKey(QKeyEvent *event, bool down)

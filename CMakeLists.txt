@@ -1,5 +1,8 @@
 cmake_minimum_required(VERSION 3.24)
 project(kvmux VERSION 0.1.0 LANGUAGES CXX)
+if(APPLE)
+	enable_language(OBJCXX) # the picture's path to Metal
+endif()
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -12,7 +15,9 @@ set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
 # Not allowed (GPL-only or commercial-only): HttpServer, Charts, DataVisualization,
 # VirtualKeyboard, Mqtt, Coap, OpcUa, VncServer, Quick3D, and others. Check before adding.
 set(KVMUX_QT_CORE_MODULES Core Gui Network WebSockets)
-set(KVMUX_QT_APP_MODULES Widgets Multimedia MultimediaWidgets)
+# GuiPrivate is Qt GUI's own drawing interface (QRhi), which the picture is drawn with: the same
+# library and licence as Gui, with headers that can change between Qt versions.
+set(KVMUX_QT_APP_MODULES Widgets GuiPrivate)
 find_package(Qt6 6.12 REQUIRED COMPONENTS ${KVMUX_QT_CORE_MODULES} ${KVMUX_QT_APP_MODULES})
 qt_standard_project_setup()
 

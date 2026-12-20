@@ -29,6 +29,10 @@ public:
 
 	void push(const VideoPacket &packet);
 	void reset(); // forget the stream; the next key frame starts a new one
+	// Leave pictures on the GPU that decoded them (VideoFrame::Layout::Gpu) where a renderer can
+	// draw them from there: Direct3D 11 and VideoToolbox. Off by default: pictures arrive in
+	// system memory.
+	void setKeepOnGpu(bool keep);
 
 	VideoFrame latestFrame() const;
 	Stats stats() const;
