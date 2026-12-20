@@ -59,6 +59,8 @@ public:
 	virtual void setClipboardText(const QString &text);
 	// The same for a picture; it takes the text's place, and a text takes its place again.
 	virtual void setClipboardImage(const QImage &image);
+	// And for copied files and folders, by their paths on this computer.
+	virtual void setClipboardFiles(const QStringList &paths);
 
 	// Virtual media (Capability::VirtualMedia). Every call returns at once; mediaChanged() tells
 	// each new state, and mediaFailed() what the device refused. While a change is on its way,
@@ -89,6 +91,10 @@ signals:
 	void portsChanged();
 	void clipboardTextReceived(const QString &text);
 	void clipboardImageReceived(const QImage &image);
+	// Files and folders copied on the machine, fetched to these paths on this computer.
+	void clipboardFilesReceived(const QStringList &paths);
+	// Something a person should know about the shared clipboard: a copy too large to fetch.
+	void clipboardNotice(const QString &message);
 	void mediaChanged();
 	void mediaFailed(const QString &message);
 	// From a device whose picture has no mouse pointer in it (a remote desktop, which sends the

@@ -212,6 +212,12 @@ bool VideoView::handleKey(QKeyEvent *event, bool down)
 			return true;
 		}
 	}
+	// Without the grab, Alt+F4 closes this window. The machine must not get it as well, or
+	// one key press closes a program there too. Keys > Alt+F4 sends it on purpose.
+	if (down && event->key() == Qt::Key_F4 && (event->modifiers() & Qt::AltModifier) && !m_grab->isActive()) {
+		releaseAllKeys();
+		return false;
+	}
 	if (event->isAutoRepeat() || !m_inputEnabled)
 		return true; // the machine behind the device repeats a held key itself
 

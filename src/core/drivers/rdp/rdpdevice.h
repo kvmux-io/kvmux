@@ -15,8 +15,11 @@ struct RdpLink;
 // The device's address is the machine (rdp://pc.example, port 3389 unless given). User and
 // password are a Windows login; "DOMAIN\user" names a domain. Its settings ("extra"):
 //   width, height  the size of the remote desktop; 1920 x 1080 when empty
-//   clipboard      which way copied text goes: "send" (to the remote desktop; the default),
+//   clipboard      which way copied things go: "send" (to the remote desktop; the default),
 //                  "receive", "both" or "off"
+//   clipboard_images  what goes: text when empty, "yes" for pictures too, "files" for files too
+//   clipboard_limit   the largest copy of files to fetch from the remote desktop, in MB;
+//                  256 when empty, 0 for any size
 //
 // One monitor. FreeRDP works on a thread of its own, which draws into a buffer in memory; the
 // pictures come from there, and keys and mouse go to it through a queue. Keys are sent as
@@ -42,15 +45,18 @@ public:
 	void pasteText(const QString &text) override;
 	void setClipboardText(const QString &text) override;
 	void setClipboardImage(const QImage &image) override;
+	void setClipboardFiles(const QStringList &paths) override;
 
 private:
 	friend struct RdpLink;
 	void drop();
+	void setClipboard(const QString &text, const QByteArray &image, const QStringList &paths);
 
 	std::shared_ptr<RdpLink> m_link; // shared with the FreeRDP thread, which outlives a close()
 	bool m_videoWanted = false;
 	QString m_clipboardText; // this computer's, for the next connection too
-	QByteArray m_clipboardImage; // the same, a picture as Windows' CF_DIB; one of the two is empty
+	QByteArray m_clipboardImage; // the same, a picture as Windows' CF_DIB
+	QStringList m_clipboardPaths; // the same, files and folders; one of the three at most
 };
 
 } // namespace kvmux

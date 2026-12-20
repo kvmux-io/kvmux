@@ -73,7 +73,10 @@ void registerBuiltinDrivers()
 			{{QString(), QStringLiteral("From this computer to the remote desktop")}, {QStringLiteral("receive"), QStringLiteral("From the remote desktop to this computer")},
 			 {QStringLiteral("both"), QStringLiteral("Both ways")}, {QStringLiteral("off"), QStringLiteral("Not shared")}}},
 		 {QStringLiteral("clipboard_images"), QStringLiteral("It shares"), QStringLiteral("What crosses through the clipboard"),
-			{{QString(), QStringLiteral("Text")}, {QStringLiteral("yes"), QStringLiteral("Text and pictures")}}}}});
+			{{QString(), QStringLiteral("Text")}, {QStringLiteral("yes"), QStringLiteral("Text and pictures")},
+			 {QStringLiteral("files"), QStringLiteral("Text, pictures and files")}}},
+		 {QStringLiteral("clipboard_limit"), QStringLiteral("Fetch files up to"),
+			QStringLiteral("MB copied on the remote desktop; 256 when empty, 0 for any size")}}});
 #endif
 }
 

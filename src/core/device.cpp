@@ -22,6 +22,7 @@ void Device::pasteText(const QString &) {}
 void Device::selectPort(const QString &) {}
 void Device::setClipboardText(const QString &) {}
 void Device::setClipboardImage(const QImage &) {}
+void Device::setClipboardFiles(const QStringList &) {}
 MediaState Device::mediaState() const { return {}; }
 void Device::refreshMedia() {}
 void Device::insertMedia(const QString &) {}

@@ -15,6 +15,7 @@ public:
 
 	static bool isSupported();
 	void setActive(bool active);
+	bool isActive() const;
 
 signals:
 	void key(quint16 hidUsage, bool down);

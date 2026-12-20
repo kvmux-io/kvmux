@@ -8,7 +8,14 @@
 #include "core/tlstrust.h"
 
 #include <QCryptographicHash>
+#include <QDateTime>
+#include <QDir>
+#include <QDirIterator>
 #include <QElapsedTimer>
+#include <QFile>
+#include <QFileInfo>
+#include <QStandardPaths>
+#include <QTimeZone>
 #include <QBuffer>
 #include <QImage>
 #include <QtEndian>
@@ -16,6 +23,7 @@
 #include <QLoggingCategory>
 #include <QSslCertificate>
 
+#include <algorithm>
 #include <atomic>
 #include <deque>
 #include <mutex>
@@ -99,6 +107,116 @@ QImage imageFromDib(const QByteArray &dib)
 	return image.hasAlphaChannel() ? image.convertToFormat(QImage::Format_RGB32) : image;
 }
 
+// Files cross as a list of what there is (Windows' "FileGroupDescriptorW" format), and then
+// piece by piece, as the pasting side asks for them. The format has no fixed number: each side
+// tells its own with the name.
+const char kFileListName[] = "FileGroupDescriptorW";
+constexpr UINT32 kFileList = 0xC0F0;     // this side's number for it
+constexpr qsizetype kDescriptorSize = 592; // one entry of the list (FILEDESCRIPTORW)
+constexpr UINT32 kFilePiece = 512 * 1024;  // asked for at a time
+constexpr UINT32 kLargestPiece = 16 * 1024 * 1024;
+constexpr int kMostFiles = 20000;
+constexpr qint64 kFileTimeEpoch = 11644473600000; // milliseconds from 1601 to 1970
+
+struct ClipFile {
+	QString path;       // on this computer
+	QString name;       // in the list: below the copied folder, parts joined by backslashes
+	bool folder = false;
+	qint64 size = -1;   // unknown when the list did not say
+	QDateTime modified;
+};
+
+// What a copy of these files and folders holds: each of them, and everything in the folders.
+QList<ClipFile> filesBelow(const QStringList &paths)
+{
+	QList<ClipFile> files;
+	const auto add = [&files](const QFileInfo &info, const QString &name) {
+		if (name.size() < 260 && files.size() < kMostFiles)
+			files.append({info.absoluteFilePath(), name, info.isDir(), info.isDir() ? 0 : info.size(), info.lastModified()});
+	};
+	for (const QString &path : paths) {
+		const QFileInfo top(path);
+		if (!top.exists())
+			continue;
+		add(top, top.fileName());
+		if (!top.isDir())
+			continue;
+		QList<ClipFile> inside;
+		const QDir folder(top.absoluteFilePath());
+		QDirIterator each(folder.path(), QDir::AllEntries | QDir::Hidden | QDir::NoDotAndDotDot, QDirIterator::Subdirectories);
+		while (each.hasNext()) {
+			const QFileInfo info = each.nextFileInfo();
+			const QString name = top.fileName() + QLatin1Char('\\') + folder.relativeFilePath(info.absoluteFilePath()).replace(QLatin1Char('/'), QLatin1Char('\\'));
+			if (name.size() < 260)
+				inside.append({info.absoluteFilePath(), name, info.isDir(), info.isDir() ? 0 : info.size(), info.lastModified()});
+		}
+		// A folder before what is in it.
+		std::sort(inside.begin(), inside.end(), [](const ClipFile &a, const ClipFile &b) { return a.name < b.name; });
+		for (const ClipFile &file : std::as_const(inside)) {
+			if (files.size() < kMostFiles)
+				files.append(file);
+		}
+	}
+	return files;
+}
+
+QByteArray fileListFrom(const QList<ClipFile> &files)
+{
+	QByteArray list(4 + files.size() * kDescriptorSize, 0);
+	uchar *at = reinterpret_cast<uchar *>(list.data());
+	qToLittleEndian<quint32>(quint32(files.size()), at);
+	at += 4;
+	for (const ClipFile &file : files) {
+		qToLittleEndian<quint32>(0x4 | 0x20 | 0x40 | 0x4000, at); // attributes, time written, size; show progress
+		qToLittleEndian<quint32>(file.folder ? 0x10 : 0x80, at + 36);
+		qToLittleEndian<quint64>(quint64(file.modified.toMSecsSinceEpoch() + kFileTimeEpoch) * 10000, at + 56);
+		qToLittleEndian<quint32>(quint32(quint64(file.size) >> 32), at + 64);
+		qToLittleEndian<quint32>(quint32(quint64(file.size) & 0xffffffff), at + 68);
+		for (qsizetype i = 0; i < file.name.size(); ++i)
+			qToLittleEndian<quint16>(file.name[i].unicode(), at + 72 + i * 2);
+		at += kDescriptorSize;
+	}
+	return list;
+}
+
+// The other side's list. Its names come from another machine: one that would leave the folder
+// it is fetched into ends the list, and so nothing is fetched.
+QList<ClipFile> filesFromList(const QByteArray &list, bool *ok)
+{
+	QList<ClipFile> files;
+	*ok = false;
+	if (list.size() < 4)
+		return files;
+	const uchar *at = reinterpret_cast<const uchar *>(list.constData());
+	const quint32 count = qFromLittleEndian<quint32>(at);
+	if (count > quint32(kMostFiles) || qsizetype(4 + count * kDescriptorSize) > list.size())
+		return files;
+	at += 4;
+	for (quint32 i = 0; i < count; ++i, at += kDescriptorSize) {
+		ClipFile file;
+		const quint32 flags = qFromLittleEndian<quint32>(at);
+		file.folder = (flags & 0x4) && (qFromLittleEndian<quint32>(at + 36) & 0x10);
+		if (flags & 0x20)
+			file.modified = QDateTime::fromMSecsSinceEpoch(qint64(qFromLittleEndian<quint64>(at + 56) / 10000) - kFileTimeEpoch, QTimeZone::UTC);
+		if (file.folder)
+			file.size = 0;
+		else if (flags & 0x40)
+			file.size = qint64((quint64(qFromLittleEndian<quint32>(at + 64)) << 32) | qFromLittleEndian<quint32>(at + 68));
+		file.name = QString::fromUtf16(reinterpret_cast<const char16_t *>(at + 72), 260);
+		if (const qsizetype end = file.name.indexOf(QChar(u'\0')); end >= 0)
+			file.name.truncate(end);
+		const QStringList parts = file.name.split(QLatin1Char('\\'));
+		for (const QString &part : parts) {
+			if (part.isEmpty() || part == QLatin1String(".") || part == QLatin1String("..") || part.contains(QLatin1Char('/'))
+				|| part.contains(QLatin1Char(':')))
+				return {};
+		}
+		files.append(file);
+	}
+	*ok = true;
+	return files;
+}
+
 // At most this often a picture goes to the device's thread, in milliseconds.
 constexpr int kFrameInterval = 15;
 
@@ -156,7 +274,8 @@ struct RdpLink : std::enable_shared_from_this<RdpLink> {
 	std::atomic<bool> framePending{false}; // a picture is on its way to the device's thread
 	std::atomic<bool> refresh{false};      // the device wants the picture as it is now
 	QString clipboardText;                 // this computer's, under the mutex
-	QByteArray clipboardImage;             // the same, a picture as CF_DIB; one of the two is empty
+	QByteArray clipboardImage;             // the same, a picture as CF_DIB
+	QStringList clipboardPaths;            // the same, files and folders; one of the three at most
 	std::atomic<bool> clipboardChanged{false};
 
 	// The thread's own.
@@ -167,7 +286,24 @@ struct RdpLink : std::enable_shared_from_this<RdpLink> {
 	quint16 mouseX = 0, mouseY = 0;
 	bool clipboardSends = true, clipboardReceives = false; // from the device's settings
 	bool clipboardImages = false;                          // pictures too, not only text
+	bool clipboardFiles = false;                           // and files
+	qint64 fetchLimit = 0;                                 // the largest copy to fetch, in bytes; 0: any
 	UINT32 clipboardAsked = 0;                             // the format of the request under way
+	UINT32 serverClipboardFlags = 0;                       // what the server's clipboard can do
+	UINT32 serverFileList = 0;                             // the server's number for a list of files
+
+	// Files this computer copied, as the server was told them; it asks for pieces by position.
+	QList<ClipFile> sent;
+	QFile sentFile;
+	int sentOpen = -1;
+	// Files the server copied, on their way into fetchFolder; -1: nothing is being fetched.
+	QList<ClipFile> fetched;
+	int fetchIndex = -1;
+	qint64 fetchOffset = 0;
+	QFile fetchFile;
+	QString fetchFolder;
+	UINT32 fetchStream = 0;
+	int fetchCount = 0; // makes each copy's folder
 	CliprdrClientContext *clipboard = nullptr;             // once the server is ready for it
 
 	static RdpLink *of(rdpContext *context) { return reinterpret_cast<RdpContext *>(context)->link; }
@@ -208,6 +344,13 @@ struct RdpLink : std::enable_shared_from_this<RdpLink> {
 	void applyInputs(rdpContext *context);
 	void sendFrame(rdpContext *context);
 	void offerClipboard();
+	bool filesCross() const { return clipboardFiles && (serverClipboardFlags & CB_STREAM_FILECLIP_ENABLED); }
+	QString clipboardFolder() const;
+	void serveFilePiece(const CLIPRDR_FILE_CONTENTS_REQUEST *request);
+	void startFetch(const QByteArray &list);
+	UINT fetchOn();
+	void endFetch(bool complete);
+	void say(const QString &message) { post([message](RdpDevice *device) { emit device->clipboardNotice(message); }); }
 
 	static void channelConnected(void *context, const ChannelConnectedEventArgs *e);
 	static void channelDisconnected(void *context, const ChannelDisconnectedEventArgs *e);
@@ -308,7 +451,12 @@ void RdpLink::channelConnected(void *context, const ChannelConnectedEventArgs *e
 	}
 	auto *clip = static_cast<CliprdrClientContext *>(e->pInterface);
 	clip->custom = of(static_cast<rdpContext *>(context));
-	clip->ServerCapabilities = [](CliprdrClientContext *, const CLIPRDR_CAPABILITIES *) -> UINT { return CHANNEL_RC_OK; };
+	clip->ServerCapabilities = [](CliprdrClientContext *clip, const CLIPRDR_CAPABILITIES *capabilities) -> UINT {
+		if (capabilities->cCapabilitiesSets > 0 && capabilities->capabilitySets->capabilitySetType == CB_CAPSTYPE_GENERAL)
+			static_cast<RdpLink *>(clip->custom)->serverClipboardFlags
+				= reinterpret_cast<const CLIPRDR_GENERAL_CAPABILITY_SET *>(capabilities->capabilitySets)->generalFlags;
+		return CHANNEL_RC_OK;
+	};
 	clip->MonitorReady = [](CliprdrClientContext *clip, const CLIPRDR_MONITOR_READY *) -> UINT {
 		auto *link = static_cast<RdpLink *>(clip->custom);
 		CLIPRDR_GENERAL_CAPABILITY_SET general = {};
@@ -316,6 +464,8 @@ void RdpLink::channelConnected(void *context, const ChannelConnectedEventArgs *e
 		general.capabilitySetLength = 12;
 		general.version = CB_CAPS_VERSION_2;
 		general.generalFlags = CB_USE_LONG_FORMAT_NAMES;
+		if (link->clipboardFiles)
+			general.generalFlags |= CB_STREAM_FILECLIP_ENABLED | CB_FILECLIP_NO_FILE_PATHS | CB_HUGE_FILE_SUPPORT_ENABLED;
 		CLIPRDR_CAPABILITIES capabilities = {};
 		capabilities.cCapabilitiesSets = 1;
 		capabilities.capabilitySets = reinterpret_cast<CLIPRDR_CAPABILITY_SET *>(&general);
@@ -332,20 +482,27 @@ void RdpLink::channelConnected(void *context, const ChannelConnectedEventArgs *e
 		answer.common.msgFlags = CB_RESPONSE_OK;
 		if (const UINT error = clip->ClientFormatListResponse(clip, &answer))
 			return error;
+		// The server's clipboard changed: files still on their way from it are no longer there.
+		link->endFetch(false);
 		if (!link->clipboardReceives)
 			return CHANNEL_RC_OK;
-		// Text when there is text (a program that copies both means the text); else a picture.
+		// Files when there are files. Else text when there is text (a program that copies text
+		// and a picture means the text); else a picture.
 		bool text = false, picture = false;
+		link->serverFileList = 0;
 		for (UINT32 i = 0; i < list->numFormats; ++i) {
 			text = text || list->formats[i].formatId == kUnicodeText;
 			picture = picture || list->formats[i].formatId == kDib;
+			if (list->formats[i].formatName && strcmp(list->formats[i].formatName, kFileListName) == 0)
+				link->serverFileList = list->formats[i].formatId;
 		}
-		if (!text && !(picture && link->clipboardImages))
+		const bool files = link->serverFileList && link->filesCross();
+		if (!files && !text && !(picture && link->clipboardImages))
 			return CHANNEL_RC_OK;
 		CLIPRDR_FORMAT_DATA_REQUEST request = {};
 		request.common.msgType = CB_FORMAT_DATA_REQUEST;
 		request.common.dataLen = 4;
-		request.requestedFormatId = link->clipboardAsked = text ? kUnicodeText : kDib;
+		request.requestedFormatId = link->clipboardAsked = files ? link->serverFileList : text ? kUnicodeText : kDib;
 		return clip->ClientFormatDataRequest(clip, &request);
 	};
 	clip->ServerFormatListResponse = [](CliprdrClientContext *, const CLIPRDR_FORMAT_LIST_RESPONSE *) -> UINT { return CHANNEL_RC_OK; };
@@ -353,6 +510,10 @@ void RdpLink::channelConnected(void *context, const ChannelConnectedEventArgs *e
 		auto *link = static_cast<RdpLink *>(clip->custom);
 		if (!link->clipboardReceives || response->common.msgFlags != CB_RESPONSE_OK || !response->requestedFormatData)
 			return CHANNEL_RC_OK;
+		if (link->serverFileList && link->clipboardAsked == link->serverFileList) {
+			link->startFetch(QByteArray(reinterpret_cast<const char *>(response->requestedFormatData), qsizetype(response->common.dataLen)));
+			return CHANNEL_RC_OK;
+		}
 		if (link->clipboardAsked == kDib) {
 			const QImage image = imageFromDib(QByteArray(reinterpret_cast<const char *>(response->requestedFormatData), qsizetype(response->common.dataLen)));
 			if (!image.isNull())
@@ -370,15 +531,25 @@ void RdpLink::channelConnected(void *context, const ChannelConnectedEventArgs *e
 		auto *link = static_cast<RdpLink *>(clip->custom);
 		QString text;
 		QByteArray image;
+		QStringList paths;
 		if (link->clipboardSends) {
 			std::lock_guard lock(link->mutex);
 			if (request->requestedFormatId == kUnicodeText)
 				text = link->clipboardText;
 			else if (request->requestedFormatId == kDib && link->clipboardImages)
 				image = link->clipboardImage;
+			else if (request->requestedFormatId == kFileList && link->filesCross())
+				paths = link->clipboardPaths;
 		}
 		CLIPRDR_FORMAT_DATA_RESPONSE answer = {};
 		answer.common.msgType = CB_FORMAT_DATA_RESPONSE;
+		if (!paths.isEmpty()) {
+			// The list as the files are now; the pieces the server asks for next are from it.
+			link->sentFile.close();
+			link->sentOpen = -1;
+			link->sent = filesBelow(paths);
+			image = fileListFrom(link->sent);
+		}
 		if (!image.isEmpty()) {
 			answer.common.msgFlags = CB_RESPONSE_OK;
 			answer.common.dataLen = UINT32(image.size());
@@ -396,6 +567,166 @@ void RdpLink::channelConnected(void *context, const ChannelConnectedEventArgs *e
 		answer.requestedFormatData = reinterpret_cast<const BYTE *>(text.utf16());
 		return clip->ClientFormatDataResponse(clip, &answer);
 	};
+	clip->ServerFileContentsRequest = [](CliprdrClientContext *clip, const CLIPRDR_FILE_CONTENTS_REQUEST *request) -> UINT {
+		static_cast<RdpLink *>(clip->custom)->serveFilePiece(request);
+		return CHANNEL_RC_OK;
+	};
+	clip->ServerFileContentsResponse = [](CliprdrClientContext *clip, const CLIPRDR_FILE_CONTENTS_RESPONSE *response) -> UINT {
+		auto *link = static_cast<RdpLink *>(clip->custom);
+		if (link->fetchIndex < 0 || response->streamId != link->fetchStream)
+			return CHANNEL_RC_OK; // the answer to a copy given up meanwhile
+		ClipFile &file = link->fetched[link->fetchIndex];
+		const qint64 size = response->cbRequested;
+		const bool usable = response->common.msgFlags == CB_RESPONSE_OK && (size == 0 || response->requestedData)
+			&& (size > 0 || file.size < 0);
+		if (!usable || link->fetchFile.write(reinterpret_cast<const char *>(response->requestedData), size) != size) {
+			link->endFetch(false);
+			link->say(RdpDevice::tr("The copied files could not be fetched from the remote desktop"));
+			return CHANNEL_RC_OK;
+		}
+		link->fetchOffset += size;
+		if (file.size < 0 && size < qint64(kFilePiece))
+			file.size = link->fetchOffset; // a short piece is the last one
+		return link->fetchOn();
+	};
+}
+
+// Where the files the server copied are kept: one folder for each device, emptied when a
+// connection starts, with one folder inside for each copy.
+QString RdpLink::clipboardFolder() const
+{
+	return QStandardPaths::writableLocation(QStandardPaths::TempLocation) + QStringLiteral("/kvmux-clipboard/") + config.id;
+}
+
+// One piece of a file this computer copied, or its size: whatever the server asks.
+void RdpLink::serveFilePiece(const CLIPRDR_FILE_CONTENTS_REQUEST *request)
+{
+	CLIPRDR_FILE_CONTENTS_RESPONSE answer = {};
+	answer.common.msgType = CB_FILECONTENTS_RESPONSE;
+	answer.common.msgFlags = CB_RESPONSE_FAIL;
+	answer.streamId = request->streamId;
+	QByteArray piece;
+	const int index = int(request->listIndex);
+	if (clipboardSends && filesCross() && request->listIndex < UINT32(sent.size()) && !sent[index].folder) {
+		if (request->dwFlags & FILECONTENTS_SIZE) {
+			piece.resize(8);
+			qToLittleEndian<quint64>(quint64(QFileInfo(sent[index].path).size()), reinterpret_cast<uchar *>(piece.data()));
+			answer.common.msgFlags = CB_RESPONSE_OK;
+		} else {
+			if (sentOpen != index) {
+				sentFile.close();
+				sentFile.setFileName(sent[index].path);
+				sentOpen = sentFile.open(QIODevice::ReadOnly) ? index : -1;
+			}
+			const qint64 position = qint64((quint64(request->nPositionHigh) << 32) | request->nPositionLow);
+			if (sentOpen == index && sentFile.seek(position)) {
+				piece = sentFile.read(qMin(request->cbRequested, kLargestPiece));
+				answer.common.msgFlags = CB_RESPONSE_OK;
+			}
+		}
+	}
+	answer.cbRequested = UINT32(piece.size());
+	answer.requestedData = reinterpret_cast<const BYTE *>(piece.constData());
+	answer.common.dataLen = 4 + answer.cbRequested;
+	clipboard->ClientFileContentsResponse(clipboard, &answer);
+}
+
+// The server copied files, and this is their list: fetch them all now. This computer's
+// clipboard can only hold files that exist, so they cannot wait for a paste as the server's do.
+void RdpLink::startFetch(const QByteArray &list)
+{
+	bool ok = false;
+	QList<ClipFile> files = filesFromList(list, &ok);
+	if (!ok || files.isEmpty()) {
+		if (!ok)
+			say(RdpDevice::tr("The remote desktop's list of copied files could not be used"));
+		return;
+	}
+	qint64 total = 0;
+	for (const ClipFile &file : std::as_const(files))
+		total += qMax<qint64>(file.size, 0);
+	if (fetchLimit > 0 && total > fetchLimit) {
+		say(RdpDevice::tr("The files copied on the remote desktop were not fetched: %1 is more than this device's limit of %2")
+				.arg(QLocale().formattedDataSize(total), QLocale().formattedDataSize(fetchLimit)));
+		return;
+	}
+	fetchFolder = clipboardFolder() + QLatin1Char('/') + QString::number(++fetchCount);
+	if (!QDir().mkpath(fetchFolder)) {
+		say(RdpDevice::tr("No folder for the copied files: %1").arg(QDir::toNativeSeparators(fetchFolder)));
+		return;
+	}
+	for (ClipFile &file : files)
+		file.path = fetchFolder + QLatin1Char('/') + QString(file.name).replace(QLatin1Char('\\'), QLatin1Char('/'));
+	fetched = files;
+	fetchIndex = 0;
+	fetchOffset = 0;
+	++fetchStream;
+	if (total > 4 * 1024 * 1024)
+		say(RdpDevice::tr("Fetching %1 copied on the remote desktop...").arg(QLocale().formattedDataSize(total)));
+	fetchOn();
+}
+
+// Asks for the next piece, or finishes when there is none.
+UINT RdpLink::fetchOn()
+{
+	while (fetchIndex >= 0 && fetchIndex < fetched.size()) {
+		const ClipFile &file = fetched[fetchIndex];
+		bool failed = false;
+		if (file.folder) {
+			failed = !QDir().mkpath(file.path);
+		} else if (!fetchFile.isOpen()) {
+			fetchFile.setFileName(file.path);
+			failed = !QDir().mkpath(QFileInfo(file.path).path()) || !fetchFile.open(QIODevice::WriteOnly);
+		}
+		if (failed) {
+			endFetch(false);
+			say(RdpDevice::tr("The copied files could not be written to %1").arg(QDir::toNativeSeparators(fetchFolder)));
+			return CHANNEL_RC_OK;
+		}
+		if (!file.folder && (file.size < 0 || fetchOffset < file.size)) {
+			CLIPRDR_FILE_CONTENTS_REQUEST request = {};
+			request.common.msgType = CB_FILECONTENTS_REQUEST;
+			request.streamId = fetchStream;
+			request.listIndex = UINT32(fetchIndex);
+			request.dwFlags = FILECONTENTS_RANGE;
+			request.nPositionLow = UINT32(quint64(fetchOffset) & 0xffffffff);
+			request.nPositionHigh = UINT32(quint64(fetchOffset) >> 32);
+			request.cbRequested = file.size < 0 ? kFilePiece : UINT32(qMin<qint64>(kFilePiece, file.size - fetchOffset));
+			return clipboard->ClientFileContentsRequest(clipboard, &request);
+		}
+		if (fetchFile.isOpen()) {
+			fetchFile.flush(); // or the last write comes after the time is set, and resets it
+			if (file.modified.isValid())
+				fetchFile.setFileTime(file.modified, QFileDevice::FileModificationTime);
+			fetchFile.close();
+		}
+		++fetchIndex;
+		fetchOffset = 0;
+	}
+	if (fetchIndex >= 0)
+		endFetch(true);
+	return CHANNEL_RC_OK;
+}
+
+// With everything fetched, the copied files and folders go to the device, and from there to
+// this computer's clipboard; what is inside the folders comes with them. Given up, they go.
+void RdpLink::endFetch(bool complete)
+{
+	if (fetchIndex < 0)
+		return;
+	fetchFile.close();
+	fetchIndex = -1;
+	if (complete) {
+		QStringList paths;
+		for (const ClipFile &file : std::as_const(fetched)) {
+			if (!file.name.contains(QLatin1Char('\\')))
+				paths.append(file.path);
+		}
+		post([paths](RdpDevice *device) { emit device->clipboardFilesReceived(paths); });
+	} else {
+		QDir(fetchFolder).removeRecursively();
+	}
+	fetched.clear();
 }
 
 void RdpLink::channelDisconnected(void *context, const ChannelDisconnectedEventArgs *e)
@@ -404,10 +735,14 @@ void RdpLink::channelDisconnected(void *context, const ChannelDisconnectedEventA
 		freerdp_client_OnChannelDisconnectedEventHandler(context, e);
 		return;
 	}
-	of(static_cast<rdpContext *>(context))->clipboard = nullptr;
+	RdpLink *link = of(static_cast<rdpContext *>(context));
+	link->clipboard = nullptr;
+	link->endFetch(false);
+	link->sentFile.close();
+	link->sentOpen = -1;
 }
 
-// Tells the server what this computer's clipboard has for it: text, a picture, or nothing.
+// Tells the server what this computer's clipboard has for it: text, a picture, files, or nothing.
 void RdpLink::offerClipboard()
 {
 	if (!clipboard)
@@ -419,6 +754,10 @@ void RdpLink::offerClipboard()
 			format.formatId = kUnicodeText;
 		else if (clipboardImages && !clipboardImage.isEmpty())
 			format.formatId = kDib;
+		else if (filesCross() && !clipboardPaths.isEmpty()) {
+			format.formatId = kFileList;
+			format.formatName = const_cast<char *>(kFileListName); // only read
+		}
 	}
 	CLIPRDR_FORMAT_LIST list = {};
 	list.common.msgType = CB_FORMAT_LIST;
@@ -527,7 +866,16 @@ bool RdpLink::configure(rdpSettings *settings)
 	const QString sharing = config.extra.value(QStringLiteral("clipboard")).toString().trimmed().toLower();
 	clipboardSends = sharing.isEmpty() || sharing == QLatin1String("send") || sharing == QLatin1String("both");
 	clipboardReceives = sharing == QLatin1String("receive") || sharing == QLatin1String("both");
-	clipboardImages = config.extra.value(QStringLiteral("clipboard_images")).toString().trimmed().toLower() == QLatin1String("yes");
+	const QString shared = config.extra.value(QStringLiteral("clipboard_images")).toString().trimmed().toLower();
+	clipboardFiles = shared == QLatin1String("files");
+	clipboardImages = clipboardFiles || shared == QLatin1String("yes");
+	bool limitOk = false;
+	const double megabytes = config.extra.value(QStringLiteral("clipboard_limit")).toString().toDouble(&limitOk);
+	fetchLimit = qint64((limitOk && megabytes >= 0 ? megabytes : 256.0) * 1024 * 1024);
+	// What earlier connections fetched: this computer's clipboard may still name it, and then
+	// has nothing to paste, as after any copy whose files were deleted.
+	if (!config.id.isEmpty())
+		QDir(clipboardFolder()).removeRecursively();
 	ok = ok && freerdp_settings_set_bool(settings, FreeRDP_RedirectClipboard, clipboardSends || clipboardReceives ? TRUE : FALSE);
 	ok = ok && freerdp_settings_set_bool(settings, FreeRDP_AudioPlayback, FALSE);
 	ok = ok && freerdp_settings_set_bool(settings, FreeRDP_CertificateCallbackPreferPEM, TRUE);
@@ -723,6 +1071,7 @@ void RdpDevice::open()
 	m_link->videoWanted = m_videoWanted;
 	m_link->clipboardText = m_clipboardText;
 	m_link->clipboardImage = m_clipboardImage;
+	m_link->clipboardPaths = m_clipboardPaths;
 	setState(State::Connecting, tr("Connecting"));
 	std::thread([link = m_link] { link->run(); }).detach();
 }
@@ -826,42 +1175,43 @@ void RdpDevice::sendMouseWheel(int dx, int dy)
 		send(dx, PTR_FLAGS_HWHEEL);
 }
 
-// As Unicode characters, which Windows takes whatever the session's keyboard layout is.
 void RdpDevice::setClipboardText(const QString &text)
 {
-	m_clipboardText = text;
-	m_clipboardImage.clear();
-	if (!m_link)
-		return;
-	{
-		std::lock_guard lock(m_link->mutex);
-		if (m_link->clipboardText == text && m_link->clipboardImage.isEmpty())
-			return;
-		m_link->clipboardText = text;
-		m_link->clipboardImage.clear();
-	}
-	m_link->clipboardChanged = true;
-	SetEvent(m_link->wake);
+	setClipboard(text, {}, {});
 }
 
 void RdpDevice::setClipboardImage(const QImage &image)
 {
-	const QByteArray dib = dibFromImage(image);
-	m_clipboardImage = dib;
-	m_clipboardText.clear();
+	setClipboard({}, dibFromImage(image), {});
+}
+
+void RdpDevice::setClipboardFiles(const QStringList &paths)
+{
+	setClipboard({}, {}, paths);
+}
+
+// One of the three, or none. Kept for the next connection too.
+void RdpDevice::setClipboard(const QString &text, const QByteArray &image, const QStringList &paths)
+{
+	m_clipboardText = text;
+	m_clipboardImage = image;
+	m_clipboardPaths = paths;
 	if (!m_link)
 		return;
 	{
 		std::lock_guard lock(m_link->mutex);
-		if (m_link->clipboardImage == dib && m_link->clipboardText.isEmpty())
+		// The same files again are a new copy all the same: they may have changed.
+		if (paths.isEmpty() && m_link->clipboardPaths.isEmpty() && m_link->clipboardText == text && m_link->clipboardImage == image)
 			return;
-		m_link->clipboardImage = dib;
-		m_link->clipboardText.clear();
+		m_link->clipboardText = text;
+		m_link->clipboardImage = image;
+		m_link->clipboardPaths = paths;
 	}
 	m_link->clipboardChanged = true;
 	SetEvent(m_link->wake);
 }
 
+// As Unicode characters, which Windows takes whatever the session's keyboard layout is.
 void RdpDevice::pasteText(const QString &text)
 {
 	if (state() != State::Connected)

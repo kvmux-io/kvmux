@@ -22,6 +22,7 @@
 #include <QPushButton>
 #include <QSettings>
 #include <QStatusBar>
+#include <QUrl>
 #include <QTimer>
 
 using namespace kvmux;
@@ -76,6 +77,19 @@ SessionWindow::SessionWindow(Session *session, QWidget *parent)
 			// A picture only when there is no text with it: a program that copies both means
 			// the text. Neither goes back to where it came from.
 			const QMimeData *data = clipboard->mimeData();
+			if (data && data->hasUrls()) {
+				QStringList paths;
+				const QList<QUrl> urls = data->urls();
+				for (const QUrl &url : urls) {
+					if (url.isLocalFile())
+						paths.append(url.toLocalFile());
+				}
+				if (!paths.isEmpty()) {
+					if (paths != m_filesFromDevice)
+						m_device->setClipboardFiles(paths);
+					return;
+				}
+			}
 			if (data && data->hasImage() && !data->hasText()) {
 				const QImage image = clipboard->image();
 				if (image != m_imageFromDevice)
@@ -96,6 +110,22 @@ SessionWindow::SessionWindow(Session *session, QWidget *parent)
 			m_imageFromDevice = image;
 			clipboard->setImage(image);
 		});
+		connect(device, &Device::clipboardFilesReceived, this, [this, clipboard](const QStringList &paths) {
+			m_filesFromDevice = paths;
+			QList<QUrl> urls;
+			QByteArray gnome("copy");
+			for (const QString &path : paths) {
+				urls.append(QUrl::fromLocalFile(path));
+				gnome += '\n' + urls.last().toEncoded();
+			}
+			auto *data = new QMimeData;
+			data->setUrls(urls);
+			// GNOME's file manager pastes only what says so in its own format.
+			data->setData(QStringLiteral("x-special/gnome-copied-files"), gnome);
+			clipboard->setMimeData(data);
+			statusBar()->showMessage(tr("%n file(s) or folder(s) from the device are on the clipboard", nullptr, int(paths.size())), 8000);
+		});
+		connect(device, &Device::clipboardNotice, this, [this](const QString &message) { statusBar()->showMessage(message, 10000); });
 	}
 
 	auto *timer = new QTimer(this);

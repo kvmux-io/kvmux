@@ -11,7 +11,7 @@ the built-in MCP server. Actions (HTTP calls, scripts) are still to come.
 | GL.iNet Comet (GLKVM firmware) | `glkvm` | H.264 or H.265, whichever the device is set to. The setting `video` (`h264` or `h265`) changes the device to that, for all its users. |
 | Proxmox VE guest console | `proxmox` | The console of one VM or container (VNC through the Proxmox API). Log in with a user such as `root@pam`, or with an API token: `user@realm!token` as the user and the token's secret as the password. Pasted text is typed with a US keyboard layout. Leave the VM ID empty to save the whole server: Connect then lists the guests that login can see, and each one you pick opens in a window of its own. |
 | VNC server | `vnc` | Any VNC server over TCP: `vnc://host`, port 5900 unless given. Log in with the VNC password, or with none. A server that offers encryption with a certificate (VeNCrypt's X509 kinds, as TigerVNC and QEMU have) is used encrypted, and may ask for a user name too; any other connection is not encrypted. Not yet: the login of macOS Screen Sharing (its "VNC viewers may control screen with password" option works), anonymous TLS, RealVNC's own encryption. Pasted text goes as characters, whatever the server's keyboard layout. |
-| Windows Remote Desktop (RDP) | `rdp` | A Windows machine's own remote desktop: a login session, not the machine's screen, so nothing before Windows runs. One monitor; the settings `width` and `height` give its size (1920 x 1080 when left out). Log in with a Windows user; `DOMAIN\user` for a domain account. The mouse pointer is not part of the picture: the window shows it as its own pointer, and pictures taken by the CLI or an agent have none. Copied text is shared through the clipboard: the setting `clipboard` is `send` (from this computer to the remote desktop; the default), `receive`, `both` or `off`. Text only, unless the setting `clipboard_images` is `yes`: then copied pictures cross too (files do not yet). This computer's clipboard is told to the remote desktop only while its window is the active one. In builds with FreeRDP only (see Build). |
+| Windows Remote Desktop (RDP) | `rdp` | A Windows machine's own remote desktop: a login session, not the machine's screen, so nothing before Windows runs. One monitor; the settings `width` and `height` give its size (1920 x 1080 when left out). Log in with a Windows user; `DOMAIN\user` for a domain account. The mouse pointer is not part of the picture: the window shows it as its own pointer, and pictures taken by the CLI or an agent have none. Copied text is shared through the clipboard: the setting `clipboard` is `send` (from this computer to the remote desktop; the default), `receive`, `both` or `off`. Text only, unless the setting `clipboard_images` says more: `yes` lets copied pictures cross too, and `files` pictures and files. Files copied on this computer cross when they are pasted on the remote desktop. Files copied there are fetched at once, into a temporary folder that is emptied at the next connection, and only up to the setting `clipboard_limit` in MB (256 when left out, `0` for any size); the window's status line says when a copy was too large. This computer's clipboard is told to the remote desktop only while its window is the active one. In builds with FreeRDP only (see Build). |
 
 ## Layout
 
@@ -85,7 +85,7 @@ In a device's window, while the picture has the focus, every key and the mouse g
 | Ctrl+Alt+V | Type the clipboard's text on the device |
 | Ctrl+Alt+R | Connect again, after a failure or a change on the device |
 | Ctrl+Alt+W | Close the session window |
-| Keys menu | Combinations such as Ctrl+Alt+Delete; whether the Windows key and Alt+Tab go to the device (Windows only so far) |
+| Keys menu | Combinations such as Ctrl+Alt+Delete; whether the Windows key, Alt+Tab and Alt+F4 go to the device (Windows only so far). Where they do not, Alt+F4 closes the session window and the device does not get it; the menu's own Alt+F4 sends it |
 | View menu | Small local pointer; which screen edge the full-screen bar uses |
 
 In full screen, rest the pointer on the top edge for a bar with the Keys menu and Exit Full
@@ -197,8 +197,9 @@ A device that can show image files to the machine as a drive reports `Capability
 and implements the media calls (`mediaState`, `insertMedia`, `uploadMedia` and the rest).
 
 A device that shares the machine's clipboard reports `Capability::Clipboard`: the window tells
-it this computer's text with `setClipboardText` (or a picture with `setClipboardImage`), and it
-sends the machine's with `clipboardTextReceived` and `clipboardImageReceived`.
+it this computer's text with `setClipboardText` (or a picture with `setClipboardImage`, or
+files with `setClipboardFiles`), and it sends the machine's with `clipboardTextReceived`,
+`clipboardImageReceived` and `clipboardFilesReceived`.
 
 A device whose picture has no mouse pointer in it sends the pointer's shape with
 `pointerShapeChanged`; the window then shows that as its own pointer.

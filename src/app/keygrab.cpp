@@ -17,7 +17,7 @@ QSet<quint32> s_taken; // virtual keys whose press we took: their release is our
 LRESULT CALLBACK keyboardProc(int code, WPARAM message, LPARAM data)
 {
 	const auto *info = reinterpret_cast<const KBDLLHOOKSTRUCT *>(data);
-	if (code != HC_ACTION || !s_active || (info->flags & LLKHF_INJECTED))
+	if (code != HC_ACTION || !s_active)
 		return CallNextHookEx(s_hook, code, message, data);
 
 	const bool down = message == WM_KEYDOWN || message == WM_SYSKEYDOWN;
@@ -37,6 +37,12 @@ LRESULT CALLBACK keyboardProc(int code, WPARAM message, LPARAM data)
 	if (!take)
 		return CallNextHookEx(s_hook, code, message, data);
 
+	// The Alt or Ctrl held with it went the usual way, through the window's messages, and may
+	// still be waiting there: the device must hear of it first. Its own event is a repeat then.
+	if (down && alt)
+		emit s_active->key((GetAsyncKeyState(VK_RMENU) & 0x8000) ? kvmux::Hid::RightAlt : kvmux::Hid::LeftAlt, true);
+	if (down && control && key == VK_ESCAPE)
+		emit s_active->key((GetAsyncKeyState(VK_RCONTROL) & 0x8000) ? kvmux::Hid::RightCtrl : kvmux::Hid::LeftCtrl, true);
 	const quint32 scanCode = info->scanCode | ((info->flags & LLKHF_EXTENDED) ? 0x100 : 0);
 	if (const quint16 usage = kvmux::hidUsageFromNativeKey(scanCode, key))
 		emit s_active->key(usage, down);
@@ -46,6 +52,7 @@ LRESULT CALLBACK keyboardProc(int code, WPARAM message, LPARAM data)
 } // namespace
 
 bool KeyGrab::isSupported() { return true; }
+bool KeyGrab::isActive() const { return s_active == this; }
 
 void KeyGrab::setActive(bool active)
 {
@@ -68,6 +75,7 @@ void KeyGrab::setActive(bool active)
 #else
 
 bool KeyGrab::isSupported() { return false; }
+bool KeyGrab::isActive() const { return false; }
 void KeyGrab::setActive(bool) {}
 
 #endif
