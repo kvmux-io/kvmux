@@ -9,8 +9,10 @@
 #
 # Left to the system, as is usual for AppImages: the C library, the graphics drivers and the
 # other libraries of the AppImage project's exclude list, and beside those GLib (a second copy
-# would not find the system's own add-ons). OpenSSL is inside: systems differ in which they
-# have. The result runs on systems as new as the one it was built on, or newer.
+# would not find the system's own add-ons) and D-Bus (it speaks to the system's own services,
+# and an old copy of what it rests on keeps the system's keyring library from loading).
+# OpenSSL is inside: systems differ in which they have. The result runs on systems as new as
+# the one it was built on, or newer.
 #
 # In the AppImage, "cli" as the first argument runs kvmux-cli with the rest:
 #   kvmux-x86_64.AppImage cli devices
@@ -41,7 +43,8 @@ fetch $exclude_url $exclude_sha256 "$work/excludelist"
 chmod +x "$work/appimagetool"
 {
 	sed -e 's/[[:space:]]*#.*//' -e '/^$/d' "$work/excludelist"
-	printf '%s\n' libglib-2.0.so.0 libgobject-2.0.so.0 libgio-2.0.so.0 libgmodule-2.0.so.0
+	printf '%s\n' libglib-2.0.so.0 libgobject-2.0.so.0 libgio-2.0.so.0 libgmodule-2.0.so.0 \
+		libgthread-2.0.so.0 libdbus-1.so.3
 } > "$work/system-libraries"
 
 app=$work/kvmux.AppDir
@@ -60,12 +63,16 @@ rm -f "$app"/usr/plugins/platforms/libq{eglfs,linuxfb,minimalegl,vnc,vkkhrdispla
 	"$app"/usr/plugins/platformthemes/libqgtk3.so "$app"/usr/plugins/*/*.debug
 printf '[Paths]\nPrefix = ..\n' > "$app/usr/bin/qt.conf"
 
-# Every library that the programs, the plugins and the libraries themselves need, until nothing
-# new turns up.
+# Every library that the programs, the plugins and the libraries themselves name, until nothing
+# new turns up. Only what a file names itself counts: what a library of the system needs in
+# turn is the system's too.
 while :; do
 	added=0
 	while IFS= read -r file; do
+		named=$(readelf -d "$file" 2> /dev/null | sed -n 's/.*(NEEDED).*\[\(.*\)\]/\1/p')
+		[ -n "$named" ] || continue
 		while read -r name _ path _; do
+			grep -qxF "$name" <<< "$named" || continue
 			case "$path" in
 			/*) ;;
 			not) echo "ci-make-appimage.sh: $file needs $name, which is nowhere"; exit 1 ;;
