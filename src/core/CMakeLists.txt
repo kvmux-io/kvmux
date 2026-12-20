@@ -19,6 +19,7 @@ qt_add_library(kvmux_core STATIC
 	secretstore.h secretstore.cpp
 	tlstrust.h tlstrust.cpp
 	rfb/rfbclient.h rfb/rfbclient.cpp
+	rfb/applelogin.h rfb/applelogin.cpp
 	drivers/glkvm/glkvmdevice.h drivers/glkvm/glkvmdevice.cpp
 	drivers/proxmox/proxmoxdevice.h drivers/proxmox/proxmoxdevice.cpp
 	drivers/vnc/vncdevice.h drivers/vnc/vncdevice.cpp

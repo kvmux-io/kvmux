@@ -18,7 +18,8 @@ namespace kvmux {
 // that arrive with receive(), and send on the bytes it gives in sendBytes(). So one client
 // serves VNC over a WebSocket (a Proxmox console) and over plain TCP.
 //
-// Protocol versions 3.3 to 3.8. Logins: none, VNC authentication, and, where the transport can
+// Protocol versions 3.3 to 3.8. Logins: none, VNC authentication, the user name and password of
+// macOS Screen Sharing (see applelogin.h), and, where the transport can
 // switch to TLS, VeNCrypt with a server certificate (its X509 kinds: none, VNC authentication,
 // or user name and password). VeNCrypt's anonymous TLS kinds are not used: the TLS libraries of
 // Windows and macOS do not have them. The encodings ZRLE (which is
@@ -70,7 +71,7 @@ signals:
 
 private:
 	enum class State {
-		Idle, Version, SecurityTypes, SecurityType33, Challenge, SecurityResult, FailureReason, ServerInit,
+		Idle, Version, SecurityTypes, SecurityType33, Challenge, AppleNumbers, SecurityResult, FailureReason, ServerInit,
 		VeNCryptVersion, VeNCryptAck, VeNCryptKinds, VeNCryptTlsAck, TlsWait,
 		Message, RectHeader, RectData, Skip, Failed,
 	};

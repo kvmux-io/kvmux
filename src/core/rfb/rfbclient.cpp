@@ -2,6 +2,7 @@
 #include "core/rfb/rfbclient.h"
 
 #include "core/keymap.h"
+#include "core/rfb/applelogin.h"
 
 #include <QtEndian>
 
@@ -158,6 +159,13 @@ void RfbClient::chooseSecurity(const QByteArray &types)
 		m_plainLoginOffered = none || vnc;
 		write(QByteArray(1, char(19)));
 		m_state = State::VeNCryptVersion;
+		return;
+	}
+	// A Mac's own login, when there is a user name to log in with: it is the one a Mac always
+	// has, and its password does not cross the network in a form that can be replayed.
+	if (!m_version33 && types.contains(char(30)) && !m_user.isEmpty() && !m_password.isEmpty()) {
+		write(QByteArray(1, char(30)));
+		m_state = State::AppleNumbers;
 		return;
 	}
 	if (vnc && (!m_password.isEmpty() || !none)) {
@@ -322,13 +330,33 @@ bool RfbClient::step()
 		return true;
 	}
 
+	// macOS Screen Sharing: a generator, the length of the numbers, a prime and the server's key.
+	case State::AppleNumbers: {
+		if (available() < 4)
+			return false;
+		const quint16 generator = be16(at()), length = be16(at(2));
+		if (available() < 4 + 2 * qsizetype(length))
+			return false;
+		const QByteArray prime(reinterpret_cast<const char *>(at(4)), length);
+		const QByteArray serverKey(reinterpret_cast<const char *>(at(4 + length)), length);
+		m_position += 4 + 2 * qsizetype(length);
+		const QByteArray answer = appleLoginAnswer(generator, prime, serverKey, m_user, m_password);
+		if (answer.isEmpty()) {
+			fail(tr("The Mac's login sent numbers that cannot be used"));
+			return false;
+		}
+		write(answer);
+		m_state = State::SecurityResult;
+		return true;
+	}
+
 	case State::SecurityResult: {
 		if (available() < 4)
 			return false;
 		const quint32 result = be32(at());
 		m_position += 4;
 		if (result != 0) {
-			fail(tr("The server refused the password"));
+			fail(m_user.isEmpty() ? tr("The server refused the password") : tr("The server refused the user name or the password"));
 			return false;
 		}
 		write(QByteArray(1, char(1))); // ClientInit: share the desktop
