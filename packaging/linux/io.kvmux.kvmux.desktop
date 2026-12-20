@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=kvmux
+GenericName=KVM Console
+Comment=View and control the machines behind IP KVMs and remote consoles
+Exec=kvmux
+Icon=kvmux
+Terminal=false
+Categories=Network;RemoteAccess;
+Keywords=KVM;remote;console;VNC;RDP;
+StartupWMClass=kvmux

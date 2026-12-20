@@ -2,6 +2,7 @@
 #include "mainwindow.h"
 
 #include "actionsdialog.h"
+#include "brand.h"
 
 #include "devicedelegate.h"
 #include "devicedialog.h"
@@ -16,12 +17,15 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QLabel>
+#include <QMenu>
 #include <QMenuBar>
 #include <QSettings>
 #include <QListWidget>
 #include <QInputDialog>
 #include <QMessageBox>
 #include <QStatusBar>
+#include <QStyleHints>
+#include <QSystemTrayIcon>
 #include <QTimer>
 #include <QActionGroup>
 #include <QHBoxLayout>
@@ -90,12 +94,58 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent)
 	statusBar()->showMessage(m_store.path());
 	buildViewMenu();
 	buildAgentsMenu();
+	buildTray();
 	refresh();
 	// The screens of the open devices, in their rows, now and then.
 	auto *thumbs = new QTimer(this);
 	thumbs->setInterval(3000);
 	connect(thumbs, &QTimer::timeout, this, &MainWindow::updateThumbnails);
 	thumbs->start();
+}
+
+// An icon in the system's tray or menu bar that says, at a glance, whether a device is open and
+// whether an agent has control of one. A click brings the device list back to the front.
+void MainWindow::buildTray()
+{
+	if (!QSystemTrayIcon::isSystemTrayAvailable())
+		return;
+	m_tray = new QSystemTrayIcon(Brand::trayIcon(Brand::TrayState::Plain), this);
+	auto *menu = new QMenu(this);
+	const auto show = [this] {
+		setWindowState(windowState() & ~Qt::WindowMinimized);
+		this->show();
+		raise();
+		activateWindow();
+	};
+	menu->addAction(tr("Show kvmux"), this, show);
+	menu->addSeparator();
+	menu->addAction(tr("Quit"), qApp, &QCoreApplication::quit);
+	m_tray->setContextMenu(menu);
+#ifndef Q_OS_MACOS // there, a click opens the menu
+	connect(m_tray, &QSystemTrayIcon::activated, this, [show](QSystemTrayIcon::ActivationReason reason) {
+		if (reason == QSystemTrayIcon::Trigger || reason == QSystemTrayIcon::DoubleClick)
+			show();
+	});
+#endif
+	// Black or white follows the bar's colour, which can change while the program runs.
+	connect(qGuiApp->styleHints(), &QStyleHints::colorSchemeChanged, this, &MainWindow::updateTray);
+	m_tray->show();
+}
+
+void MainWindow::updateTray()
+{
+	if (!m_tray)
+		return;
+	int open = 0, agents = 0;
+	for (const Session *session : m_manager.sessions()) {
+		++open;
+		if (session->agentAttached() && session->control() == Session::Control::Agent)
+			++agents;
+	}
+	m_tray->setIcon(Brand::trayIcon(agents ? Brand::TrayState::AgentControl
+		: open ? Brand::TrayState::Connected : Brand::TrayState::Plain));
+	m_tray->setToolTip(agents ? tr("kvmux: %n open, an agent has control", nullptr, open)
+		: open ? tr("kvmux: %n open", nullptr, open) : QStringLiteral("kvmux"));
 }
 
 void MainWindow::refresh()
@@ -135,6 +185,7 @@ void MainWindow::refresh()
 			m_list->setCurrentItem(item);
 	}
 	updateThumbnails();
+	updateTray();
 	const int count = int(m_store.devices().size());
 	m_subtitle->setText(count ? tr("%n saved", nullptr, count) : tr("None yet"));
 	if (m_list->count() == 0) {

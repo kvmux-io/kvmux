@@ -1,3 +1,8 @@
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="branding/github/readme-dark.svg">
+  <img src="branding/github/readme-light.svg" alt="kvmux: Many machines. One console." width="640">
+</picture>
+
 # kvmux
 
 A native desktop viewer and controller for IP KVMs, built to take new device types easily.
@@ -24,6 +29,8 @@ for a power switch or a hardware KVM's port.
 | `src/core/rfb` | The RFB (VNC) protocol, without a transport, for drivers that carry it. |
 | `src/cli` | `kvmux-cli`: the core without windows. `snapshot` saves one picture. |
 | `src/app` | `kvmux`: the GUI. |
+| `branding` | The logo and every icon made from it, with its own notes on use and rights. |
+| `packaging` | What a system needs to list the program: the Linux desktop entry. |
 
 ## Video
 

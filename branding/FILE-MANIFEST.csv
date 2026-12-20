@@ -1,0 +1,146 @@
+Path,Pixel dimensions / nominal SVG viewport,Usage,Notes
+FILE-MANIFEST.csv,—,Complete asset index / dimensions / usage,
+LICENSE,—,Apache 2.0 licence text,
+OFL-Space-Grotesk.txt,—,Upstream font licence / provenance,
+README.md,—,Style guide / integration notes,
+RIGHTS.md,—,"Originality, ownership, licensing",
+VALIDATION.txt,—,Format and dimension validation summary,
+github/avatar-500.png,500 × 500,GitHub organisation avatar,Square design with circular crop-safe padding.
+github/readme-dark.svg,640 × 180,README header,Opaque dark background. Use transparent master lockup if preferred.
+github/readme-light.svg,640 × 180,README header,Opaque light background. Use transparent master lockup if preferred.
+github/social-preview-1280x640.png,1280 × 640,GitHub social preview,Lockup and tagline; centered safe area.
+in-app/1x/kvmux-128.png,128 × 128,Raster in-app logo,128 logical px @ 1x; master geometry.
+in-app/1x/kvmux-16.png,16 × 16,Raster in-app logo,16 logical px @ 1x; grid-tuned.
+in-app/1x/kvmux-24.png,24 × 24,Raster in-app logo,24 logical px @ 1x; grid-tuned.
+in-app/1x/kvmux-256.png,256 × 256,Raster in-app logo,256 logical px @ 1x; master geometry.
+in-app/1x/kvmux-32.png,32 × 32,Raster in-app logo,32 logical px @ 1x; grid-tuned.
+in-app/1x/kvmux-48.png,48 × 48,Raster in-app logo,48 logical px @ 1x; master geometry.
+in-app/1x/kvmux-64.png,64 × 64,Raster in-app logo,64 logical px @ 1x; master geometry.
+in-app/2x/kvmux-128@2x.png,256 × 256,Raster in-app logo,128 logical px @ 2x; master geometry.
+in-app/2x/kvmux-16@2x.png,32 × 32,Raster in-app logo,16 logical px @ 2x; grid-tuned.
+in-app/2x/kvmux-24@2x.png,48 × 48,Raster in-app logo,24 logical px @ 2x; master geometry.
+in-app/2x/kvmux-256@2x.png,512 × 512,Raster in-app logo,256 logical px @ 2x; master geometry.
+in-app/2x/kvmux-32@2x.png,64 × 64,Raster in-app logo,32 logical px @ 2x; master geometry.
+in-app/2x/kvmux-48@2x.png,96 × 96,Raster in-app logo,48 logical px @ 2x; master geometry.
+in-app/2x/kvmux-64@2x.png,128 × 128,Raster in-app logo,64 logical px @ 2x; master geometry.
+installer/macos/dmg-background-660x400.png,660 × 400,macOS disk image background,"1x. Suggested Finder icon centres (logical px): (172,200), (488,200)."
+installer/macos/dmg-background-660x400@2x.png,1320 × 800,macOS disk image background,"2x. Suggested Finder icon centres (logical px): (172,200), (488,200)."
+installer/windows/wizard-header-55x58.png,55 × 58,Inno Setup header image,1x; WizardSmallImageFile.
+installer/windows/wizard-header-55x58@2x.png,110 × 116,Inno Setup header image,2x; WizardSmallImageFile.
+installer/windows/wizard-side-164x314.png,164 × 314,Inno Setup wizard side image,1x; WizardImageFile.
+installer/windows/wizard-side-164x314@2x.png,328 × 628,Inno Setup wizard side image,2x; WizardImageFile.
+linux/hicolor/128x128/apps/kvmux.png,128 × 128,freedesktop hicolor icon,Transparent orange symbol.
+linux/hicolor/16x16/apps/kvmux.png,16 × 16,freedesktop hicolor icon,Native grid-tuned drawing.
+linux/hicolor/22x22/apps/kvmux.png,22 × 22,freedesktop hicolor icon,Native grid-tuned drawing.
+linux/hicolor/24x24/apps/kvmux.png,24 × 24,freedesktop hicolor icon,Native grid-tuned drawing.
+linux/hicolor/256x256/apps/kvmux.png,256 × 256,freedesktop hicolor icon,Transparent orange symbol.
+linux/hicolor/32x32/apps/kvmux.png,32 × 32,freedesktop hicolor icon,Native grid-tuned drawing.
+linux/hicolor/48x48/apps/kvmux.png,48 × 48,freedesktop hicolor icon,Transparent orange symbol.
+linux/hicolor/512x512/apps/kvmux.png,512 × 512,freedesktop hicolor icon,Transparent orange symbol.
+linux/hicolor/64x64/apps/kvmux.png,64 × 64,freedesktop hicolor icon,Transparent orange symbol.
+linux/hicolor/scalable/apps/kvmux.svg,64 × 64,freedesktop scalable icon,
+macos/kvmux-app-icon-1024.png,1024 × 1024,macOS 1024px raster master,Transparent 100px margin.
+macos/kvmux-app-icon-master.svg,1024 × 1024,Editable macOS master,"824×824 rounded tile at (100,100), radius 185."
+macos/kvmux.icns,"16, 32, 128, 256, 512 pt @1x and @2x; 16–1024 px",macOS application icon,"ICNS, 10 embedded PNG elements."
+macos/kvmux.iconset/icon_128x128.png,128 × 128,macOS iconset,128 point @ 1x.
+macos/kvmux.iconset/icon_128x128@2x.png,256 × 256,macOS iconset,128 point @ 2x.
+macos/kvmux.iconset/icon_16x16.png,16 × 16,macOS iconset,16 point @ 1x.
+macos/kvmux.iconset/icon_16x16@2x.png,32 × 32,macOS iconset,16 point @ 2x.
+macos/kvmux.iconset/icon_256x256.png,256 × 256,macOS iconset,256 point @ 1x.
+macos/kvmux.iconset/icon_256x256@2x.png,512 × 512,macOS iconset,256 point @ 2x.
+macos/kvmux.iconset/icon_32x32.png,32 × 32,macOS iconset,32 point @ 1x.
+macos/kvmux.iconset/icon_32x32@2x.png,64 × 64,macOS iconset,32 point @ 2x.
+macos/kvmux.iconset/icon_512x512.png,512 × 512,macOS iconset,512 point @ 1x.
+macos/kvmux.iconset/icon_512x512@2x.png,1024 × 1024,macOS iconset,512 point @ 2x.
+masters/lockup-black.svg,252.271 × 64,Horizontal lockup master,Single-colour transparent artwork.
+masters/lockup-color-dark.svg,252.271 × 64,Horizontal lockup for dark backgrounds,Orange mark with white lettering.
+masters/lockup-color.svg,252.271 × 64,Horizontal lockup master,Colour master is for light backgrounds.
+masters/lockup-white.svg,252.271 × 64,Horizontal lockup master,Single-colour transparent artwork.
+masters/pixel-grid/symbol-12.svg,12 × 12,Native small-size source,Separately tuned 12px geometry. 12px used inside the small macOS tile.
+masters/pixel-grid/symbol-16.svg,16 × 16,Native small-size source,Separately tuned 16px geometry. 12px used inside the small macOS tile.
+masters/pixel-grid/symbol-18.svg,18 × 18,Native small-size source,Separately tuned 18px geometry. 12px used inside the small macOS tile.
+masters/pixel-grid/symbol-20.svg,20 × 20,Native small-size source,Separately tuned 20px geometry. 12px used inside the small macOS tile.
+masters/pixel-grid/symbol-22.svg,22 × 22,Native small-size source,Separately tuned 22px geometry. 12px used inside the small macOS tile.
+masters/pixel-grid/symbol-24.svg,24 × 24,Native small-size source,Separately tuned 24px geometry. 12px used inside the small macOS tile.
+masters/pixel-grid/symbol-32.svg,32 × 32,Native small-size source,Separately tuned 32px geometry. 12px used inside the small macOS tile.
+masters/symbol-black.svg,64 × 64,Vector symbol master,Transparent; original 64-unit geometry.
+masters/symbol-color.svg,64 × 64,Vector symbol master,Transparent; original 64-unit geometry.
+masters/symbol-white.svg,64 × 64,Vector symbol master,Transparent; original 64-unit geometry.
+masters/wordmark-black.svg,179.271 × 64,Outlined wordmark master,Space Grotesk Bold outlines; transparent.
+masters/wordmark-color-dark.svg,179.271 × 64,Wordmark for dark backgrounds,White outlines; transparent.
+masters/wordmark-color.svg,179.271 × 64,Outlined wordmark master,Space Grotesk Bold outlines; transparent.
+masters/wordmark-white.svg,179.271 × 64,Outlined wordmark master,Space Grotesk Bold outlines; transparent.
+tray/black/agent-control/1x/kvmux-16.png,16 × 16,System tray / menu bar template,"agent-control; 16 logical px @ 1x; uniform black RGB, variable alpha."
+tray/black/agent-control/1x/kvmux-18.png,18 × 18,System tray / menu bar template,"agent-control; 18 logical px @ 1x; uniform black RGB, variable alpha."
+tray/black/agent-control/1x/kvmux-20.png,20 × 20,System tray / menu bar template,"agent-control; 20 logical px @ 1x; uniform black RGB, variable alpha."
+tray/black/agent-control/1x/kvmux-24.png,24 × 24,System tray / menu bar template,"agent-control; 24 logical px @ 1x; uniform black RGB, variable alpha."
+tray/black/agent-control/1x/kvmux-32.png,32 × 32,System tray / menu bar template,"agent-control; 32 logical px @ 1x; uniform black RGB, variable alpha."
+tray/black/agent-control/2x/kvmux-16@2x.png,32 × 32,System tray / menu bar template,"agent-control; 16 logical px @ 2x; uniform black RGB, variable alpha."
+tray/black/agent-control/2x/kvmux-18@2x.png,36 × 36,System tray / menu bar template,"agent-control; 18 logical px @ 2x; uniform black RGB, variable alpha."
+tray/black/agent-control/2x/kvmux-20@2x.png,40 × 40,System tray / menu bar template,"agent-control; 20 logical px @ 2x; uniform black RGB, variable alpha."
+tray/black/agent-control/2x/kvmux-24@2x.png,48 × 48,System tray / menu bar template,"agent-control; 24 logical px @ 2x; uniform black RGB, variable alpha."
+tray/black/agent-control/2x/kvmux-32@2x.png,64 × 64,System tray / menu bar template,"agent-control; 32 logical px @ 2x; uniform black RGB, variable alpha."
+tray/black/connected/1x/kvmux-16.png,16 × 16,System tray / menu bar template,"connected; 16 logical px @ 1x; uniform black RGB, variable alpha."
+tray/black/connected/1x/kvmux-18.png,18 × 18,System tray / menu bar template,"connected; 18 logical px @ 1x; uniform black RGB, variable alpha."
+tray/black/connected/1x/kvmux-20.png,20 × 20,System tray / menu bar template,"connected; 20 logical px @ 1x; uniform black RGB, variable alpha."
+tray/black/connected/1x/kvmux-24.png,24 × 24,System tray / menu bar template,"connected; 24 logical px @ 1x; uniform black RGB, variable alpha."
+tray/black/connected/1x/kvmux-32.png,32 × 32,System tray / menu bar template,"connected; 32 logical px @ 1x; uniform black RGB, variable alpha."
+tray/black/connected/2x/kvmux-16@2x.png,32 × 32,System tray / menu bar template,"connected; 16 logical px @ 2x; uniform black RGB, variable alpha."
+tray/black/connected/2x/kvmux-18@2x.png,36 × 36,System tray / menu bar template,"connected; 18 logical px @ 2x; uniform black RGB, variable alpha."
+tray/black/connected/2x/kvmux-20@2x.png,40 × 40,System tray / menu bar template,"connected; 20 logical px @ 2x; uniform black RGB, variable alpha."
+tray/black/connected/2x/kvmux-24@2x.png,48 × 48,System tray / menu bar template,"connected; 24 logical px @ 2x; uniform black RGB, variable alpha."
+tray/black/connected/2x/kvmux-32@2x.png,64 × 64,System tray / menu bar template,"connected; 32 logical px @ 2x; uniform black RGB, variable alpha."
+tray/black/plain/1x/kvmux-16.png,16 × 16,System tray / menu bar template,"plain; 16 logical px @ 1x; uniform black RGB, variable alpha."
+tray/black/plain/1x/kvmux-18.png,18 × 18,System tray / menu bar template,"plain; 18 logical px @ 1x; uniform black RGB, variable alpha."
+tray/black/plain/1x/kvmux-20.png,20 × 20,System tray / menu bar template,"plain; 20 logical px @ 1x; uniform black RGB, variable alpha."
+tray/black/plain/1x/kvmux-24.png,24 × 24,System tray / menu bar template,"plain; 24 logical px @ 1x; uniform black RGB, variable alpha."
+tray/black/plain/1x/kvmux-32.png,32 × 32,System tray / menu bar template,"plain; 32 logical px @ 1x; uniform black RGB, variable alpha."
+tray/black/plain/2x/kvmux-16@2x.png,32 × 32,System tray / menu bar template,"plain; 16 logical px @ 2x; uniform black RGB, variable alpha."
+tray/black/plain/2x/kvmux-18@2x.png,36 × 36,System tray / menu bar template,"plain; 18 logical px @ 2x; uniform black RGB, variable alpha."
+tray/black/plain/2x/kvmux-20@2x.png,40 × 40,System tray / menu bar template,"plain; 20 logical px @ 2x; uniform black RGB, variable alpha."
+tray/black/plain/2x/kvmux-24@2x.png,48 × 48,System tray / menu bar template,"plain; 24 logical px @ 2x; uniform black RGB, variable alpha."
+tray/black/plain/2x/kvmux-32@2x.png,64 × 64,System tray / menu bar template,"plain; 32 logical px @ 2x; uniform black RGB, variable alpha."
+tray/white/agent-control/1x/kvmux-16.png,16 × 16,System tray / menu bar template,"agent-control; 16 logical px @ 1x; uniform white RGB, variable alpha."
+tray/white/agent-control/1x/kvmux-18.png,18 × 18,System tray / menu bar template,"agent-control; 18 logical px @ 1x; uniform white RGB, variable alpha."
+tray/white/agent-control/1x/kvmux-20.png,20 × 20,System tray / menu bar template,"agent-control; 20 logical px @ 1x; uniform white RGB, variable alpha."
+tray/white/agent-control/1x/kvmux-24.png,24 × 24,System tray / menu bar template,"agent-control; 24 logical px @ 1x; uniform white RGB, variable alpha."
+tray/white/agent-control/1x/kvmux-32.png,32 × 32,System tray / menu bar template,"agent-control; 32 logical px @ 1x; uniform white RGB, variable alpha."
+tray/white/agent-control/2x/kvmux-16@2x.png,32 × 32,System tray / menu bar template,"agent-control; 16 logical px @ 2x; uniform white RGB, variable alpha."
+tray/white/agent-control/2x/kvmux-18@2x.png,36 × 36,System tray / menu bar template,"agent-control; 18 logical px @ 2x; uniform white RGB, variable alpha."
+tray/white/agent-control/2x/kvmux-20@2x.png,40 × 40,System tray / menu bar template,"agent-control; 20 logical px @ 2x; uniform white RGB, variable alpha."
+tray/white/agent-control/2x/kvmux-24@2x.png,48 × 48,System tray / menu bar template,"agent-control; 24 logical px @ 2x; uniform white RGB, variable alpha."
+tray/white/agent-control/2x/kvmux-32@2x.png,64 × 64,System tray / menu bar template,"agent-control; 32 logical px @ 2x; uniform white RGB, variable alpha."
+tray/white/connected/1x/kvmux-16.png,16 × 16,System tray / menu bar template,"connected; 16 logical px @ 1x; uniform white RGB, variable alpha."
+tray/white/connected/1x/kvmux-18.png,18 × 18,System tray / menu bar template,"connected; 18 logical px @ 1x; uniform white RGB, variable alpha."
+tray/white/connected/1x/kvmux-20.png,20 × 20,System tray / menu bar template,"connected; 20 logical px @ 1x; uniform white RGB, variable alpha."
+tray/white/connected/1x/kvmux-24.png,24 × 24,System tray / menu bar template,"connected; 24 logical px @ 1x; uniform white RGB, variable alpha."
+tray/white/connected/1x/kvmux-32.png,32 × 32,System tray / menu bar template,"connected; 32 logical px @ 1x; uniform white RGB, variable alpha."
+tray/white/connected/2x/kvmux-16@2x.png,32 × 32,System tray / menu bar template,"connected; 16 logical px @ 2x; uniform white RGB, variable alpha."
+tray/white/connected/2x/kvmux-18@2x.png,36 × 36,System tray / menu bar template,"connected; 18 logical px @ 2x; uniform white RGB, variable alpha."
+tray/white/connected/2x/kvmux-20@2x.png,40 × 40,System tray / menu bar template,"connected; 20 logical px @ 2x; uniform white RGB, variable alpha."
+tray/white/connected/2x/kvmux-24@2x.png,48 × 48,System tray / menu bar template,"connected; 24 logical px @ 2x; uniform white RGB, variable alpha."
+tray/white/connected/2x/kvmux-32@2x.png,64 × 64,System tray / menu bar template,"connected; 32 logical px @ 2x; uniform white RGB, variable alpha."
+tray/white/plain/1x/kvmux-16.png,16 × 16,System tray / menu bar template,"plain; 16 logical px @ 1x; uniform white RGB, variable alpha."
+tray/white/plain/1x/kvmux-18.png,18 × 18,System tray / menu bar template,"plain; 18 logical px @ 1x; uniform white RGB, variable alpha."
+tray/white/plain/1x/kvmux-20.png,20 × 20,System tray / menu bar template,"plain; 20 logical px @ 1x; uniform white RGB, variable alpha."
+tray/white/plain/1x/kvmux-24.png,24 × 24,System tray / menu bar template,"plain; 24 logical px @ 1x; uniform white RGB, variable alpha."
+tray/white/plain/1x/kvmux-32.png,32 × 32,System tray / menu bar template,"plain; 32 logical px @ 1x; uniform white RGB, variable alpha."
+tray/white/plain/2x/kvmux-16@2x.png,32 × 32,System tray / menu bar template,"plain; 16 logical px @ 2x; uniform white RGB, variable alpha."
+tray/white/plain/2x/kvmux-18@2x.png,36 × 36,System tray / menu bar template,"plain; 18 logical px @ 2x; uniform white RGB, variable alpha."
+tray/white/plain/2x/kvmux-20@2x.png,40 × 40,System tray / menu bar template,"plain; 20 logical px @ 2x; uniform white RGB, variable alpha."
+tray/white/plain/2x/kvmux-24@2x.png,48 × 48,System tray / menu bar template,"plain; 24 logical px @ 2x; uniform white RGB, variable alpha."
+tray/white/plain/2x/kvmux-32@2x.png,64 × 64,System tray / menu bar template,"plain; 32 logical px @ 2x; uniform white RGB, variable alpha."
+web/apple-touch-icon.png,180 × 180,Apple touch icon,Opaque dark tile; system applies mask.
+web/favicon.ico,"16×16, 32×32, 48×48",Legacy multi-size favicon,32-bit BGRA DIB.
+web/favicon.svg,64 × 64,Scalable web favicon,
+web/kvmux-192.png,192 × 192,Web app manifest icon,Opaque dark tile; mark inset for circular / rounded crop.
+web/kvmux-512.png,512 × 512,Web app manifest icon,Opaque dark tile; mark inset for circular / rounded crop.
+windows/frames/kvmux-16.png,16 × 16,Windows ICO source frame,Native grid-tuned drawing.
+windows/frames/kvmux-20.png,20 × 20,Windows ICO source frame,Native grid-tuned drawing.
+windows/frames/kvmux-24.png,24 × 24,Windows ICO source frame,Native grid-tuned drawing.
+windows/frames/kvmux-256.png,256 × 256,Windows ICO source frame,Transparent orange symbol.
+windows/frames/kvmux-32.png,32 × 32,Windows ICO source frame,Native grid-tuned drawing.
+windows/frames/kvmux-40.png,40 × 40,Windows ICO source frame,Transparent orange symbol.
+windows/frames/kvmux-48.png,48 × 48,Windows ICO source frame,Transparent orange symbol.
+windows/frames/kvmux-64.png,64 × 64,Windows ICO source frame,Transparent orange symbol.
+windows/kvmux.ico,"16×16, 20×20, 24×24, 32×32, 40×40, 48×48, 64×64, 256×256",Windows application icon,32-bit BGRA DIB for 16–64; PNG for 256.

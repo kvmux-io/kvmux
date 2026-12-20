@@ -11,6 +11,7 @@ qt_add_executable(kvmux WIN32 MACOSX_BUNDLE
 	videoview.h videoview.cpp
 	controlbanner.h controlbanner.cpp
 	theme.h theme.cpp
+	brand.h brand.cpp
 	devicedelegate.h devicedelegate.cpp
 	videosurface.h videosurface.cpp
 	gpuimport.h gpuimport.cpp
@@ -34,4 +35,40 @@ endif()
 qt_add_resources(kvmux "shaders" PREFIX "/shaders" BASE shaders
 	FILES shaders/picture.vert.qsb shaders/picture.frag.qsb)
 qt_add_resources(kvmux "style" PREFIX "/style" BASE style FILES style/kvmux.qss style/arrow-down.png)
+
+# kvmux's own pictures, from the branding folder. A file and its @2x twin get the same folder
+# in the resources, which is where Qt looks for the dense one.
+set(brand_files)
+foreach(scale 1x 2x)
+	file(GLOB found CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/branding/in-app/${scale}/*.png)
+	foreach(file IN LISTS found)
+		get_filename_component(name ${file} NAME)
+		set_source_files_properties(${file} PROPERTIES QT_RESOURCE_ALIAS app/${name})
+		list(APPEND brand_files ${file})
+	endforeach()
+	foreach(colour black white)
+		foreach(state plain connected agent-control)
+			file(GLOB found CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/branding/tray/${colour}/${state}/${scale}/*.png)
+			foreach(file IN LISTS found)
+				get_filename_component(name ${file} NAME)
+				set_source_files_properties(${file} PROPERTIES QT_RESOURCE_ALIAS tray/${colour}/${state}/${name})
+				list(APPEND brand_files ${file})
+			endforeach()
+		endforeach()
+	endforeach()
+endforeach()
+qt_add_resources(kvmux "brand" PREFIX "/brand" FILES ${brand_files})
+
+kvmux_windows_resources(kvmux "kvmux")
+if(APPLE)
+	set(icns ${CMAKE_SOURCE_DIR}/branding/macos/kvmux.icns)
+	target_sources(kvmux PRIVATE ${icns})
+	set_source_files_properties(${icns} PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
+elseif(UNIX)
+	# Where a desktop finds the program: its entry in the menus, and its icon in every size.
+	include(GNUInstallDirs)
+	install(TARGETS kvmux RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+	install(FILES ${CMAKE_SOURCE_DIR}/packaging/linux/io.kvmux.kvmux.desktop DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
+	install(DIRECTORY ${CMAKE_SOURCE_DIR}/branding/linux/hicolor DESTINATION ${CMAKE_INSTALL_DATADIR}/icons)
+endif()
 kvmux_deploy_runtime(kvmux)

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+#include "brand.h"
 #include "mainwindow.h"
 #include "sessionwindow.h"
 #include "theme.h"
@@ -19,6 +20,10 @@ int main(int argc, char *argv[])
 	QCoreApplication::setOrganizationName(QStringLiteral("kvmux"));
 	QCoreApplication::setApplicationName(QStringLiteral("kvmux"));
 	QCoreApplication::setApplicationVersion(QStringLiteral("0.1.0"));
+
+	// The name of the desktop entry: how a Linux desktop finds this program's name and icon.
+	QGuiApplication::setDesktopFileName(QStringLiteral("io.kvmux.kvmux"));
+	QApplication::setWindowIcon(Brand::appIcon());
 
 	Theme::instance()->install(&app);
 

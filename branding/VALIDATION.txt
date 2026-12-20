@@ -1,0 +1,6 @@
+windows/kvmux.ico: [16, 20, 24, 32, 40, 48, 64, 256]; directory, payload formats, decode, colour and alpha OK.
+web/favicon.ico: [16, 32, 48]; directory, payload formats, decode, colour and alpha OK.
+macos/kvmux.icns: 10 PNG elements verified byte-for-byte against iconset; Pillow decodes 1024px master.
+PNG files: exact dimensions and RGBA verified; runtime and template marks have alpha; all 60 tray template PNGs have uniform pure RGB.
+All delivered SVGs: parse as XML, with no live text, bitmap image, external reference, font-family or embedded font.
+Native OS GUI / installer tool execution was not available; integration instructions are included.

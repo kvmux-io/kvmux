@@ -26,6 +26,7 @@ include(cmake/FFmpeg.cmake)
 include(cmake/QtKeychain.cmake)
 include(cmake/FreeRDP.cmake)
 include(cmake/Zlib.cmake)
+include(cmake/WindowsResources.cmake)
 
 if(MSVC)
 	add_compile_options(/W4 /permissive- /utf-8)

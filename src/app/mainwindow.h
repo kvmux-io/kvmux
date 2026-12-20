@@ -16,6 +16,7 @@ class QLabel;
 class QListWidget;
 class QListWidgetItem;
 class QPushButton;
+class QSystemTrayIcon;
 class SessionWindow;
 
 // The device list: add, edit, remove, and open a window on each. Several can be open at once.
@@ -41,6 +42,8 @@ private:
 	void buildViewMenu();
 	void showDeviceMenu(const QPoint &position);
 	void applyAgentSettings();
+	void buildTray();
+	void updateTray();
 
 	kvmux::DeviceStore m_store;
 	kvmux::SecretStore m_secrets;
@@ -52,5 +55,6 @@ private:
 	kvmux::McpHttpServer m_http{&m_mcp};
 	QAction *m_allowAgents = nullptr, *m_showAgents = nullptr, *m_copyAgentSetup = nullptr;
 	QLabel *m_agentStatus = nullptr;
+	QSystemTrayIcon *m_tray = nullptr; // null where the system has no tray
 	QHash<QString, QPointer<SessionWindow>> m_windows;
 };
