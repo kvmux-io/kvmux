@@ -6,15 +6,20 @@
 # macOS and Linux: the system packages, found with pkg-config.
 
 set(KVMUX_FFMPEG_DIR "" CACHE PATH "Unpacked FFmpeg build (include/, lib/, bin/); Windows only")
-# The package for the processor this build is for: x64, or ARM64.
+# The package for the processor this build is for: x64, or ARM64. One dated build, checked by
+# its hash, so that every build of kvmux gets the same FFmpeg. To move to a newer one, take a
+# month's last build (those are kept for about two years) and its hashes from the release page.
 if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(ARM64|arm64|aarch64)$")
 	set(KVMUX_FFMPEG_WIN_ARCH winarm64)
+	set(_kvmux_ffmpeg_hash 91171f33f07b04caa67289f8b84f95f67f33ced6a508def30188d635eb081a8e)
 else()
 	set(KVMUX_FFMPEG_WIN_ARCH win64)
+	set(_kvmux_ffmpeg_hash 6a8af335105d39a89a4314b03d913e5e2d37a54301ba3c88e9d4a02b04fdced7)
 endif()
 set(KVMUX_FFMPEG_WIN_URL
-	"https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-n9.1-latest-${KVMUX_FFMPEG_WIN_ARCH}-lgpl-shared-9.1.zip"
+	"https://github.com/BtbN/FFmpeg-Builds/releases/download/autobuild-2026-11-30-12-45/ffmpeg-n9.1-7-gb19b76de55-${KVMUX_FFMPEG_WIN_ARCH}-lgpl-shared-9.1.zip"
 	CACHE STRING "Prebuilt LGPL shared FFmpeg for Windows")
+set(KVMUX_FFMPEG_WIN_SHA256 ${_kvmux_ffmpeg_hash} CACHE STRING "SHA-256 of that file; empty: not checked")
 
 add_library(kvmux_ffmpeg INTERFACE)
 add_library(kvmux::ffmpeg ALIAS kvmux_ffmpeg)
@@ -22,7 +27,11 @@ add_library(kvmux::ffmpeg ALIAS kvmux_ffmpeg)
 if(WIN32)
 	if(NOT KVMUX_FFMPEG_DIR)
 		include(FetchContent)
-		FetchContent_Declare(kvmux_ffmpeg_prebuilt URL ${KVMUX_FFMPEG_WIN_URL} DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
+		set(_kvmux_ffmpeg_check "")
+		if(KVMUX_FFMPEG_WIN_SHA256)
+			set(_kvmux_ffmpeg_check URL_HASH SHA256=${KVMUX_FFMPEG_WIN_SHA256})
+		endif()
+		FetchContent_Declare(kvmux_ffmpeg_prebuilt URL ${KVMUX_FFMPEG_WIN_URL} ${_kvmux_ffmpeg_check} DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
 		FetchContent_MakeAvailable(kvmux_ffmpeg_prebuilt)
 		set(KVMUX_FFMPEG_DIR ${kvmux_ffmpeg_prebuilt_SOURCE_DIR} CACHE PATH "" FORCE)
 	endif()
