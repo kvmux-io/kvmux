@@ -33,4 +33,4 @@ endif()
 target_include_directories(kvmux_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/..)
 target_link_libraries(kvmux_core
 	PUBLIC Qt6::Core Qt6::Gui Qt6::Network Qt6::WebSockets
-	PRIVATE kvmux::ffmpeg kvmux::keychain)
+	PRIVATE kvmux::ffmpeg kvmux::keychain kvmux::zlib)

@@ -24,6 +24,7 @@ qt_standard_project_setup()
 include(cmake/FFmpeg.cmake)
 include(cmake/QtKeychain.cmake)
 include(cmake/FreeRDP.cmake)
+include(cmake/Zlib.cmake)
 
 if(MSVC)
 	add_compile_options(/W4 /permissive- /utf-8)

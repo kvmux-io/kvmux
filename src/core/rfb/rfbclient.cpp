@@ -6,6 +6,8 @@
 
 #include <cstring>
 
+#include <zlib.h>
+
 extern "C" {
 #include <libavutil/des.h>
 #include <libavutil/mem.h>
@@ -19,6 +21,7 @@ enum : qint32 {
 	EncodingRaw = 0,
 	EncodingCopyRect = 1,
 	EncodingHextile = 5,
+	EncodingZrle = 16,
 	EncodingCursor = -239,
 	EncodingDesktopSize = -223,
 	EncodingLastRect = -224,
@@ -70,6 +73,14 @@ QByteArray answerChallenge(const uchar *challenge, const QString &password)
 
 } // namespace
 
+struct RfbClient::Inflater {
+	z_stream stream = {};
+	Inflater() { inflateInit(&stream); }
+	~Inflater() { inflateEnd(&stream); }
+};
+
+RfbClient::~RfbClient() = default;
+
 RfbClient::RfbClient(QObject *parent) : QObject(parent)
 {
 	// A machine's keyboard takes only so many keys at once: typed text goes out at a steady pace.
@@ -89,6 +100,7 @@ void RfbClient::start(const QString &password)
 	m_buttons = 0;
 	m_shiftsDown = 0;
 	stopTyping();
+	m_inflater.reset();
 	m_state = State::Version;
 }
 
@@ -256,7 +268,7 @@ bool RfbClient::step()
 		format.append(char(16)).append(char(8)).append(char(0)).append(3, '\0'); // shifts: red, green, blue
 		write(format);
 
-		const qint32 encodings[] = {EncodingHextile, EncodingCopyRect, EncodingRaw, EncodingDesktopSize,
+		const qint32 encodings[] = {EncodingZrle, EncodingHextile, EncodingCopyRect, EncodingRaw, EncodingDesktopSize,
 									EncodingLastRect, EncodingCursor, EncodingQemuExtendedKey};
 		QByteArray set;
 		set.append(char(2)).append(char(0));
@@ -367,11 +379,12 @@ bool RfbClient::step()
 		case EncodingRaw:
 		case EncodingCopyRect:
 		case EncodingHextile:
+		case EncodingZrle:
 			if (m_x + m_w > m_image.width() || m_y + m_h > m_image.height()) {
 				fail(tr("The server sent a rectangle outside the screen"));
 				return false;
 			}
-			if (m_w == 0 || m_h == 0) {
+			if ((m_w == 0 || m_h == 0) && m_encoding != EncodingZrle) { // ZRLE has a length to read
 				rectDone();
 				return true;
 			}
@@ -438,7 +451,151 @@ bool RfbClient::readRect()
 		rectDone();
 		return true;
 	}
+	if (m_encoding == EncodingZrle)
+		return readZrle();
 	return readHextile();
+}
+
+// ZRLE: the rectangle's bytes, compressed with zlib, in one stream that runs through the whole
+// connection. Decompressed, they are tiles of 64 x 64 (drawZrle).
+bool RfbClient::readZrle()
+{
+	if (available() < 4)
+		return false;
+	const quint32 length = be32(at());
+	if (length > 64u * 1024 * 1024) {
+		fail(tr("The server sent a broken picture"));
+		return false;
+	}
+	if (available() < 4 + qsizetype(length))
+		return false;
+
+	if (!m_inflater)
+		m_inflater = std::make_unique<Inflater>();
+	// No tile is larger decompressed than its pixels and a byte; more is a broken server.
+	const qsizetype limit = qsizetype(m_w) * m_h * 3 + (qsizetype(m_w) / 64 + 1) * (m_h / 64 + 1) + 1024;
+	QByteArray data;
+	z_stream &stream = m_inflater->stream;
+	stream.next_in = const_cast<Bytef *>(at(4));
+	stream.avail_in = length;
+	for (;;) {
+		const qsizetype had = data.size();
+		data.resize(had + 65536);
+		stream.next_out = reinterpret_cast<Bytef *>(data.data()) + had;
+		stream.avail_out = 65536;
+		const int result = inflate(&stream, Z_SYNC_FLUSH);
+		data.resize(had + 65536 - stream.avail_out);
+		if ((result != Z_OK && result != Z_BUF_ERROR) || data.size() > limit) {
+			fail(tr("The server sent a broken picture"));
+			return false;
+		}
+		if (stream.avail_out != 0) // all of this rectangle's input is used up
+			break;
+	}
+	m_position += 4 + length;
+	if (!drawZrle(data)) {
+		fail(tr("The server sent a broken picture"));
+		return false;
+	}
+	rectDone();
+	return true;
+}
+
+// False: the data ends too early, or says something impossible.
+bool RfbClient::drawZrle(const QByteArray &data)
+{
+	const uchar *p = reinterpret_cast<const uchar *>(data.constData());
+	const uchar *const end = p + data.size();
+	// A pixel is three bytes here, blue first: the fourth byte of ours carries nothing.
+	const auto pixel = [](const uchar *from) { return quint32(from[0]) | quint32(from[1]) << 8 | quint32(from[2]) << 16; };
+	const auto runLength = [&p, end](int *length) {
+		int run = 1;
+		for (;;) {
+			if (p >= end)
+				return false;
+			const uchar byte = *p++;
+			run += byte;
+			if (byte != 255)
+				break;
+		}
+		*length = run;
+		return true;
+	};
+
+	for (int tileY = 0; tileY < m_h; tileY += 64) {
+		for (int tileX = 0; tileX < m_w; tileX += 64) {
+			const int w = qMin(64, m_w - tileX), h = qMin(64, m_h - tileY), count = w * h;
+			quint32 tile[64 * 64];
+			if (p >= end)
+				return false;
+			const int kind = *p++;
+			quint32 palette[127];
+			const int paletteSize = kind >= 130 ? kind - 128 : (kind >= 2 && kind <= 16 ? kind : 0);
+			if (paletteSize) {
+				if (end - p < paletteSize * 3)
+					return false;
+				for (int i = 0; i < paletteSize; ++i, p += 3)
+					palette[i] = pixel(p);
+			}
+
+			if (kind == 0) { // every pixel
+				if (end - p < count * 3)
+					return false;
+				for (int i = 0; i < count; ++i, p += 3)
+					tile[i] = pixel(p);
+			} else if (kind == 1) { // one colour
+				if (end - p < 3)
+					return false;
+				std::fill(tile, tile + count, pixel(p));
+				p += 3;
+			} else if (kind <= 16) { // a few colours: a number for each pixel, in 1, 2 or 4 bits
+				const int bits = paletteSize == 2 ? 1 : (paletteSize <= 4 ? 2 : 4);
+				const int rowBytes = (w * bits + 7) / 8;
+				if (end - p < qsizetype(rowBytes) * h)
+					return false;
+				for (int y = 0; y < h; ++y, p += rowBytes) {
+					for (int x = 0; x < w; ++x) {
+						const int at = x * bits;
+						const int index = (p[at / 8] >> (8 - bits - at % 8)) & ((1 << bits) - 1);
+						if (index >= paletteSize)
+							return false;
+						tile[y * w + x] = palette[index];
+					}
+				}
+			} else if (kind == 128) { // runs of one colour
+				for (int done = 0; done < count;) {
+					if (end - p < 3)
+						return false;
+					const quint32 colour = pixel(p);
+					p += 3;
+					int run = 0;
+					if (!runLength(&run) || run > count - done)
+						return false;
+					std::fill(tile + done, tile + done + run, colour);
+					done += run;
+				}
+			} else if (kind >= 130) { // runs of a few colours
+				for (int done = 0; done < count;) {
+					if (p >= end)
+						return false;
+					const int entry = *p++;
+					int run = 1;
+					if ((entry & 128) && !runLength(&run))
+						return false;
+					if ((entry & 127) >= paletteSize || run > count - done)
+						return false;
+					std::fill(tile + done, tile + done + run, palette[entry & 127]);
+					done += run;
+				}
+			} else {
+				return false; // 17 to 127 and 129 mean nothing
+			}
+
+			for (int y = 0; y < h; ++y)
+				memcpy(m_image.scanLine(m_y + tileY + y) + qsizetype(m_x + tileX) * 4, tile + y * w, size_t(w) * 4);
+		}
+	}
+	return true;
 }
 
 // Hextile: the rectangle in tiles of 16 x 16, each either raw or a background with coloured
@@ -565,7 +722,7 @@ void RfbClient::sendKey(quint16 hidUsage, bool down)
 	bool extended = false;
 	if (m_scancodes && pcScancodeFromHidUsage(hidUsage, &code, &extended)) {
 		QByteArray message;
-		message.append(char(255)).append(char(0));
+		message.append('\xff').append(char(0));
 		put16(message, down ? 1 : 0);
 		put32(message, keysym);
 		put32(message, quint32(code) | (extended ? 0x80u : 0u));

@@ -9,14 +9,16 @@
 #include <QQueue>
 #include <QTimer>
 
+#include <memory>
+
 namespace kvmux {
 
 // A client for RFB, the protocol of VNC (RFC 6143), without its transport: feed it the bytes
 // that arrive with receive(), and send on the bytes it gives in sendBytes(). So one client
 // serves VNC over a WebSocket (a Proxmox console) and over plain TCP.
 //
-// Protocol versions 3.3 to 3.8, no security or VNC authentication, the encodings Raw, CopyRect
-// and Hextile, a framebuffer that changes its size, and the pointer's shape apart from the
+// Protocol versions 3.3 to 3.8, no security or VNC authentication, the encodings ZRLE (which is
+// compressed, so the one for a slow network), Hextile, CopyRect and Raw, a framebuffer that changes its size, and the pointer's shape apart from the
 // picture. With a QEMU server, keys go as scancodes
 // (its "extended key event"), so the machine's own keyboard layout applies; with others, as the
 // keysyms of a US keyboard.
@@ -24,6 +26,7 @@ class RfbClient : public QObject {
 	Q_OBJECT
 public:
 	explicit RfbClient(QObject *parent = nullptr);
+	~RfbClient() override;
 
 	// The transport is connected: begin the handshake. password: for VNC authentication.
 	void start(const QString &password);
@@ -62,6 +65,8 @@ private:
 	bool step();
 	bool readRect();
 	bool readHextile();
+	bool readZrle();
+	bool drawZrle(const QByteArray &data);
 	void rectDone();
 	void updateDone();
 	void requestUpdate(bool incremental);
@@ -91,6 +96,8 @@ private:
 	int m_row = 0;                 // Raw: rows done
 	int m_tileX = 0, m_tileY = 0;  // Hextile: the tile being read
 	quint32 m_background = 0, m_foreground = 0;
+	struct Inflater;
+	std::unique_ptr<Inflater> m_inflater; // ZRLE: one compressed stream for the whole connection
 
 	int m_pointerX = 0, m_pointerY = 0;
 	quint8 m_buttons = 0;
