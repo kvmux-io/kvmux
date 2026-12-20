@@ -11,8 +11,9 @@
 # other libraries of the AppImage project's exclude list, and beside those GLib (a second copy
 # would not find the system's own add-ons) and D-Bus (it speaks to the system's own services,
 # and an old copy of what it rests on keeps the system's keyring library from loading).
-# OpenSSL is inside: systems differ in which they have. The result runs on systems as new as
-# the one it was built on, or newer.
+# OpenSSL is inside: systems differ in which they have. VA-API's library is inside too, but
+# used only where the system has none: the system's video drivers need the system's own.
+# The result runs on systems as new as the one it was built on, or newer.
 #
 # In the AppImage, "cli" as the first argument runs kvmux-cli with the rest:
 #   kvmux-x86_64.AppImage cli devices
@@ -90,9 +91,17 @@ if command -v patchelf > /dev/null; then
 	find "$app/usr/lib" -maxdepth 1 -type f -name '*.so*' -exec patchelf --set-rpath '$ORIGIN' {} \;
 fi
 
+# VA-API's library loads the system's video drivers, and a driver wants a library at least as
+# new as itself. So the copy here is a fallback, for a system without one.
+mkdir "$app/usr/lib/fallback"
+mv "$app"/usr/lib/libva.so.2 "$app"/usr/lib/libva-drm.so.2 "$app/usr/lib/fallback/"
+
 cat > "$app/AppRun" <<'RUN'
 #!/bin/sh
 here=$(dirname "$(readlink -f "$0")")
+if ! PATH="$PATH:/sbin:/usr/sbin" ldconfig -p 2> /dev/null | grep -q 'libva\.so\.2'; then
+	export LD_LIBRARY_PATH="$here/usr/lib/fallback${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+fi
 if [ "${1:-}" = cli ]; then
 	shift
 	exec "$here/usr/bin/kvmux-cli" "$@"
