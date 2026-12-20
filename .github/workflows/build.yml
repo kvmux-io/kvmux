@@ -3,9 +3,8 @@
 # A push to main builds Linux only: it is the cheapest check that the tree still builds. All
 # three run for a tag that starts with "v", and when the workflow is started by hand.
 #
-# Nothing is signed yet. The macOS app gets an ad-hoc signature, which runs on the Mac that
-# downloads it only after its quarantine flag is removed; a Developer ID signature and
-# notarization, and a signed Windows build, come with the certificates.
+# For a tag that starts with "v" the macOS app is also signed with a Developer ID certificate
+# and notarized by Apple (the job sign-macos). The Windows build is not signed yet.
 name: build
 
 on:
@@ -91,6 +90,8 @@ jobs:
             !build/windows-msvc/bin/**/*.pdb
             !build/windows-msvc/bin/**/*.ilk
 
+  # The macOS app as it ships, not yet signed: with its own LGPL build of FFmpeg, since Homebrew's
+  # is a GPL build, and without the RDP driver, since Homebrew's FreeRDP brings that FFmpeg along.
   macos:
     if: github.event_name != 'push' || startsWith(github.ref, 'refs/tags/')
     runs-on: macos-latest
@@ -99,8 +100,15 @@ jobs:
         with:
           persist-credentials: false
       - name: Packages
-        # Homebrew's FFmpeg is a GPL build: fine to check that kvmux builds, not to ship.
-        run: brew install ninja pkg-config ffmpeg freerdp
+        run: brew install ninja pkg-config
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        id: ffmpeg
+        with:
+          path: ~/ffmpeg
+          key: ffmpeg-macos-${{ runner.arch }}-${{ hashFiles('scripts/ci-build-ffmpeg-macos.sh') }}
+      - name: FFmpeg
+        if: steps.ffmpeg.outputs.cache-hit != 'true'
+        run: scripts/ci-build-ffmpeg-macos.sh "$HOME/ffmpeg"
       - uses: jurplel/install-qt-action@b344308e4483fc892e0d27b3cd1b173ebdd95f06 # v4
         with:
           version: ${{ env.QT_VERSION }}
@@ -109,16 +117,110 @@ jobs:
       - name: Build
         run: |
           export KVMUX_QT_DIR="$QT_ROOT_DIR"
-          cmake --preset unix
+          export PKG_CONFIG_PATH="$HOME/ffmpeg/lib/pkgconfig"
+          cmake --preset unix -DKVMUX_RDP=OFF -DCMAKE_BUILD_RPATH="$HOME/ffmpeg/lib"
           cmake --build --preset unix
       - name: Run it once
         run: ./build/unix/bin/kvmux-cli devices
-      - name: Put Qt into the app and sign it ad hoc
+      - name: Put Qt, FFmpeg and the command-line program into the app
         run: |
-          "$QT_ROOT_DIR/bin/macdeployqt" build/unix/bin/kvmux.app
-          codesign --force --deep --sign - build/unix/bin/kvmux.app
-          ditto -c -k --keepParent build/unix/bin/kvmux.app kvmux-macos.zip
+          app=build/unix/bin/kvmux.app
+          cp build/unix/bin/kvmux-cli "$app/Contents/MacOS/"
+          "$QT_ROOT_DIR/bin/macdeployqt" "$app" -executable="$app/Contents/MacOS/kvmux-cli" -libpath="$HOME/ffmpeg/lib"
+          # Nothing in the app may still point at this machine's Homebrew or home folder.
+          if find "$app" -type f \( -name '*.dylib' -o -perm +111 \) -exec otool -L {} + | grep -E '/opt/homebrew|/usr/local/|/Users/'; then
+            echo "The app still uses a library from this machine"; exit 1
+          fi
+          codesign --force --deep --sign - "$app"
+          # And it must run with the FFmpeg inside it, so the built one steps aside for the try.
+          mv "$HOME/ffmpeg" "$HOME/ffmpeg.aside"
+          "$app/Contents/MacOS/kvmux-cli" devices
+          mv "$HOME/ffmpeg.aside" "$HOME/ffmpeg"
+          ls "$app/Contents/Frameworks"
+          ditto -c -k --keepParent "$app" kvmux-macos-unsigned.zip
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: kvmux-macos-arm64-unsigned
+          path: kvmux-macos-unsigned.zip
+
+  # Signs the macOS app with the Developer ID certificate and has Apple notarize it. Only for a
+  # release tag: the certificate and the notarization key are in the environment "release",
+  # which no branch and no pull request can use. This job runs none of the repository's code:
+  # it takes the app the job above built.
+  sign-macos:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: macos
+    runs-on: macos-latest
+    environment: release
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: kvmux-macos-arm64-unsigned
+      - name: Certificate
+        env:
+          P12: ${{ secrets.MACOS_CERT_P12 }}
+          P12_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
+        run: |
+          keychain="$RUNNER_TEMP/signing.keychain-db"
+          keychain_password=$(openssl rand -hex 24)
+          echo "$P12" | base64 --decode > "$RUNNER_TEMP/certificate.p12"
+          curl -fsSL https://www.apple.com/certificateauthority/DeveloperIDG2CA.cer -o "$RUNNER_TEMP/DeveloperIDG2CA.cer"
+          security create-keychain -p "$keychain_password" "$keychain"
+          security set-keychain-settings -lut 21600 "$keychain"
+          security unlock-keychain -p "$keychain_password" "$keychain"
+          security import "$RUNNER_TEMP/certificate.p12" -P "$P12_PASSWORD" -f pkcs12 -k "$keychain" -T /usr/bin/codesign
+          security import "$RUNNER_TEMP/DeveloperIDG2CA.cer" -k "$keychain"
+          security set-key-partition-list -S apple-tool:,apple: -k "$keychain_password" "$keychain" > /dev/null
+          security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
+          rm "$RUNNER_TEMP/certificate.p12"
+          security find-identity -v -p codesigning "$keychain"
+      - name: Sign
+        env:
+          TEAM_ID: ${{ secrets.MACOS_TEAM_ID }}
+        run: |
+          ditto -x -k kvmux-macos-unsigned.zip .
+          app=kvmux.app
+          identity=$(security find-identity -v -p codesigning "$RUNNER_TEMP/signing.keychain-db" | awk -F'"' '/Developer ID Application/ {print $2; exit}')
+          sign() { codesign --force --timestamp --options runtime --sign "$identity" "$@"; }
+          # From the inside out: libraries and plugins, frameworks, the other program, the app.
+          find "$app/Contents" -type f -name '*.dylib' -print0 | xargs -0 -n 20 bash -c 'codesign --force --timestamp --options runtime --sign "$0" "$@"' "$identity"
+          find "$app/Contents/Frameworks" -maxdepth 1 -name '*.framework' -print0 | while IFS= read -r -d '' framework; do sign "$framework"; done
+          sign "$app/Contents/MacOS/kvmux-cli"
+          sign "$app"
+          codesign --verify --deep --strict --verbose=2 "$app"
+      - name: Notarize the app
+        env:
+          NOTARY_KEY: ${{ secrets.MACOS_NOTARY_KEY }}
+          NOTARY_KEY_ID: ${{ secrets.MACOS_NOTARY_KEY_ID }}
+          NOTARY_ISSUER_ID: ${{ secrets.MACOS_NOTARY_ISSUER_ID }}
+        run: |
+          echo "$NOTARY_KEY" > "$RUNNER_TEMP/notary.p8"
+          notarize() {
+            xcrun notarytool submit "$1" --key "$RUNNER_TEMP/notary.p8" --key-id "$NOTARY_KEY_ID" --issuer "$NOTARY_ISSUER_ID" \
+              --wait --timeout 45m --output-format json | tee "$RUNNER_TEMP/notary.json"
+            if ! grep -q '"status" *: *"Accepted"' "$RUNNER_TEMP/notary.json"; then
+              id=$(sed -n 's/.*"id" *: *"\([^"]*\)".*/\1/p' "$RUNNER_TEMP/notary.json" | head -1)
+              xcrun notarytool log "$id" --key "$RUNNER_TEMP/notary.p8" --key-id "$NOTARY_KEY_ID" --issuer "$NOTARY_ISSUER_ID" || true
+              exit 1
+            fi
+          }
+          ditto -c -k --keepParent kvmux.app kvmux-notarize.zip
+          notarize kvmux-notarize.zip
+          xcrun stapler staple kvmux.app
+          # The disk image people download: the app and a link to Applications, signed and
+          # notarized as well, so that it opens without a warning.
+          mkdir image && cp -R kvmux.app image/ && ln -s /Applications image/Applications
+          identity=$(security find-identity -v -p codesigning "$RUNNER_TEMP/signing.keychain-db" | awk -F'"' '/Developer ID Application/ {print $2; exit}')
+          dmg="kvmux-${GITHUB_REF_NAME#v}-macos-arm64.dmg"
+          hdiutil create -volname kvmux -srcfolder image -ov -format UDZO "$dmg"
+          codesign --force --timestamp --sign "$identity" "$dmg"
+          notarize "$dmg"
+          xcrun stapler staple "$dmg"
+          rm "$RUNNER_TEMP/notary.p8"
+          spctl --assess --type execute --verbose=2 kvmux.app
+          spctl --assess --type open --context context:primary-signature --verbose=2 "$dmg"
+          echo "DMG=$dmg" >> "$GITHUB_ENV"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: kvmux-macos-arm64
-          path: kvmux-macos.zip
+          path: ${{ env.DMG }}
