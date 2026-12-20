@@ -12,16 +12,20 @@
 //   kvmux-cli tap e0 e2 4c --device desk                 keys together (hex HID usages): Ctrl+Alt+Delete
 //   kvmux-cli paste "some text" --device desk            type text
 //   kvmux-cli latency --device desk                      time mouse moves until they show in the picture
+//   kvmux-cli mcp                                        an MCP server on standard input and output
+//   kvmux-cli serve [--port N]                           an MCP server over HTTP, without windows
 //
 // The input commands also take --out, for a picture of the result. A device with a self-signed
 // certificate needs --trust once, which pins that certificate.
 
 #include "latency.h"
+#include "mcpcommands.h"
 
 #include "core/cmdline.h"
 #include "core/device.h"
 #include "core/devicestore.h"
 #include "core/driverregistry.h"
+#include "core/mcp/mcphttp.h"
 #include "core/secretstore.h"
 #include "core/tlstrust.h"
 #include "core/videofeed.h"
@@ -58,7 +62,7 @@ int argumentCount(const QString &command)
 	if (command == QLatin1String("tap"))
 		return -2;
 	if (command == QLatin1String("snapshot") || command == QLatin1String("latency") || command == QLatin1String("devices")
-		|| command == QLatin1String("add"))
+		|| command == QLatin1String("add") || command == QLatin1String("mcp") || command == QLatin1String("serve"))
 		return 1;
 	return 0;
 }
@@ -75,7 +79,7 @@ int main(int argc, char *argv[])
 	parser.setApplicationDescription(QStringLiteral("kvmux without windows."));
 	parser.addHelpOption();
 	parser.addPositionalArgument(QStringLiteral("command"),
-		QStringLiteral("devices | add | remove NAME | snapshot | move X Y | click X Y | tap USAGE... | paste TEXT | latency"));
+		QStringLiteral("devices | add | remove NAME | snapshot | move X Y | click X Y | tap USAGE... | paste TEXT | latency | mcp | serve"));
 	addDeviceOptions(parser);
 	parser.addOptions({
 		{QStringLiteral("device"), QStringLiteral("A saved device, by name."), QStringLiteral("name")},
@@ -86,6 +90,8 @@ int main(int argc, char *argv[])
 		{QStringLiteral("rounds"), QStringLiteral("latency: how many mouse moves to time (default: 20)."), QStringLiteral("n"), QStringLiteral("20")},
 		{QStringLiteral("frames"), QStringLiteral("snapshot: decode this many pictures before saving (default: 30)."), QStringLiteral("n"), QStringLiteral("30")},
 		{QStringLiteral("timeout"), QStringLiteral("Give up after this many seconds (default: 20)."), QStringLiteral("s"), QStringLiteral("20")},
+		{QStringLiteral("port"), QStringLiteral("serve: the port to listen on (default: %1).").arg(McpHttpServer::kDefaultPort), QStringLiteral("n"),
+			QString::number(McpHttpServer::kDefaultPort)},
 	});
 	parser.process(app);
 
@@ -94,6 +100,11 @@ int main(int argc, char *argv[])
 	const int wanted = argumentCount(command);
 	if (!wanted || (wanted > 0 ? arguments.size() != wanted : arguments.size() < -wanted))
 		parser.showHelp(2);
+
+	if (command == QLatin1String("mcp"))
+		return runMcpStdio();
+	if (command == QLatin1String("serve"))
+		return runMcpHttp(parser.value(QStringLiteral("port")).toUShort());
 
 	registerBuiltinDrivers();
 	DeviceStore store;

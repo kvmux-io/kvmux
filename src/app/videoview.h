@@ -31,6 +31,10 @@ public:
 	void setSmallPointer(bool small);
 	// Send the keys the system keeps for itself (Windows key, Alt+Tab...) to the device too.
 	void setGrabSystemKeys(bool grab);
+	// Off: the person only watches. No key and no mouse event goes to the device; the local
+	// combinations still work.
+	void setInputEnabled(bool enabled);
+	bool inputEnabled() const { return m_inputEnabled; }
 
 signals:
 	void fullScreenToggleRequested();
@@ -63,4 +67,6 @@ private:
 	int m_wheelRemainderX = 0, m_wheelRemainderY = 0;
 	KeyGrab *m_grab = nullptr;
 	bool m_grabWanted = true;
+	bool m_inputEnabled = true;
+	bool m_smallPointer = false;
 };

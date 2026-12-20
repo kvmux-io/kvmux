@@ -3,8 +3,8 @@
 A native desktop viewer and controller for IP KVMs, built to take new device types easily.
 
 Status: early. It shows a device's screen in a window and sends keyboard, mouse and pasted text.
-Devices are saved in a list, and several can be open at once. Actions (HTTP calls, scripts) and
-the MCP server are still to come.
+Devices are saved in a list, and several can be open at once. An agent can use them too, through
+the built-in MCP server. Actions (HTTP calls, scripts) are still to come.
 
 | Device type | Driver | Notes |
 |---|---|---|
@@ -15,7 +15,8 @@ the MCP server are still to come.
 
 | Folder | What it is |
 |---|---|
-| `src/core` | The headless core: the `Device` interface, the driver registry, the video decoder. |
+| `src/core` | The headless core: the `Device` interface, the driver registry, the video decoder, sessions. |
+| `src/core/mcp` | The MCP server: the tools, and the HTTP transport. |
 | `src/core/drivers` | One folder per driver: `glkvm`, `proxmox`. |
 | `src/core/rfb` | The RFB (VNC) protocol, without a transport, for drivers that carry it. |
 | `src/cli` | `kvmux-cli`: the core without windows. `snapshot` saves one picture. |
@@ -99,6 +100,42 @@ that only that type has:
 kvmux-cli add --name build-vm --driver proxmox --url https://pve.example:8006 \
     --user root@pam --set vmid=100 --password-file password.txt
 ```
+
+## Agents (MCP)
+
+kvmux is also an MCP server: an agent lists your saved devices, sees their screens, and uses
+their keyboard and mouse. It is off until you switch it on.
+
+In the app: **Agents > Let Agents Use the Devices (MCP Server)**. An MCP client then starts
+
+```
+kvmux-cli mcp
+```
+
+as its server (standard input and output). That finds the running kvmux by itself. With
+**Show a Window When an Agent Uses a Device** on, a window opens on each device the agent uses:
+you watch, your keyboard and mouse do not reach the device, and **Take Control** hands the
+device to you; the agent's input is refused until you give control back or close the window.
+With it off, the agent works in the background, and opening the device yourself shows the same
+window.
+
+Without a running kvmux, `kvmux-cli mcp` serves the devices itself, without windows.
+
+A client that speaks HTTP can connect directly: **Agents > Copy the Connection Settings** gives
+the address and the token it must send. The server listens on this computer only
+(`127.0.0.1`), by default on port 47610, or on a free port when that one is taken.
+`kvmux-cli serve` is the same server without windows.
+
+The token is in `mcp.json` beside `devices.json`. Whoever has it can use your devices.
+
+| Tool | |
+|---|---|
+| `list_devices` | The saved devices, and who uses each |
+| `connect`, `disconnect` | Optional: every tool connects by itself. `connect` can ask for a window or for none |
+| `screenshot` | The screen, as JPEG or PNG, scaled down unless asked otherwise |
+| `mouse_move`, `mouse_click`, `mouse_drag`, `mouse_scroll` | In pixels of the device's screen |
+| `key` | Combinations such as `ctrl+alt+delete`, one after the other |
+| `type_text` | Text, typed as key presses |
 
 ## Adding a driver
 

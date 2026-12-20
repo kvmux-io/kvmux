@@ -7,6 +7,10 @@ qt_add_library(kvmux_core STATIC
 	videoframe.h videoframe.cpp
 	videodecoder.h videodecoder.cpp
 	videofeed.h videofeed.cpp
+	session.h session.cpp
+	sessionmanager.h sessionmanager.cpp
+	mcp/mcpserver.h mcp/mcpserver.cpp
+	mcp/mcphttp.h mcp/mcphttp.cpp
 	cmdline.h cmdline.cpp
 	keymap.h keymap.cpp
 	devicestore.h devicestore.cpp

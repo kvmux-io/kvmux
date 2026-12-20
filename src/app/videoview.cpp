@@ -45,9 +45,23 @@ VideoView::VideoView(Device *device, QWidget *parent) : QWidget(parent), m_devic
 	connect(m_grab, &KeyGrab::key, this, &VideoView::sendKey);
 }
 
+void VideoView::setInputEnabled(bool enabled)
+{
+	if (m_inputEnabled == enabled)
+		return;
+	if (!enabled)
+		releaseAllKeys();
+	m_inputEnabled = enabled;
+	m_movePending = false;
+	m_grab->setActive(enabled && m_grabWanted && hasFocus());
+	setSmallPointer(m_smallPointer);
+}
+
 void VideoView::setSmallPointer(bool small)
 {
-	if (!small) {
+	m_smallPointer = small;
+	// While only watching, the plain arrow: this pointer moves nothing on the device.
+	if (!small || !m_inputEnabled) {
 		unsetCursor();
 		return;
 	}
@@ -67,12 +81,12 @@ void VideoView::setSmallPointer(bool small)
 void VideoView::setGrabSystemKeys(bool grab)
 {
 	m_grabWanted = grab;
-	m_grab->setActive(grab && hasFocus());
+	m_grab->setActive(grab && m_inputEnabled && hasFocus());
 }
 
 void VideoView::focusInEvent(QFocusEvent *event)
 {
-	m_grab->setActive(m_grabWanted);
+	m_grab->setActive(m_grabWanted && m_inputEnabled);
 	QWidget::focusInEvent(event);
 }
 
@@ -158,7 +172,7 @@ bool VideoView::handleKey(QKeyEvent *event, bool down)
 			return true;
 		}
 	}
-	if (event->isAutoRepeat())
+	if (event->isAutoRepeat() || !m_inputEnabled)
 		return true; // the machine behind the device repeats a held key itself
 
 	sendKey(hidUsageFromNativeKey(event->nativeScanCode(), event->nativeVirtualKey()), down);
@@ -167,7 +181,7 @@ bool VideoView::handleKey(QKeyEvent *event, bool down)
 
 void VideoView::sendKey(quint16 usage, bool down)
 {
-	if (!usage)
+	if (!usage || !m_inputEnabled)
 		return;
 	if (down) {
 		if (m_keysDown.contains(usage))
@@ -199,7 +213,7 @@ bool VideoView::handleMouse(QEvent *event, const QPointF &position)
 	if (event->type() == QEvent::MouseMove)
 		emit pointerMoved(position);
 	const QRectF picture = pictureRect();
-	if (picture.isEmpty())
+	if (picture.isEmpty() || !m_inputEnabled)
 		return true;
 	const QPointF at(qBound(0.0, (position.x() - picture.left()) / picture.width(), 1.0),
 		qBound(0.0, (position.y() - picture.top()) / picture.height(), 1.0));

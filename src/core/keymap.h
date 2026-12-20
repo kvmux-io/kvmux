@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QStringView>
 #include <QtGlobal>
 
 namespace kvmux {
@@ -34,5 +35,11 @@ quint32 x11KeysymFromHidUsage(quint16 usage);
 // The key that types an ASCII character on a US keyboard, and whether it needs Shift. For typing
 // text on a machine key by key; the result is right only if that machine uses the US layout.
 bool hidUsageForAscii(char character, quint16 *usage, bool *shift);
+
+// The key a name stands for, as people write key combinations: "ctrl", "enter", "f5", "a", "7",
+// "pagedown", "win". Case does not matter. A single ASCII character names the key that types it
+// on a US keyboard; needsShift then says whether that takes Shift ("?" is Shift and "/"). 0 when
+// the name is unknown.
+quint16 hidUsageForKeyName(QStringView name, bool *needsShift = nullptr);
 
 } // namespace kvmux

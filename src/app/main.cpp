@@ -3,6 +3,7 @@
 
 #include "core/cmdline.h"
 #include "core/driverregistry.h"
+#include "core/session.h"
 
 #include <QApplication>
 #include <QCommandLineParser>
@@ -43,7 +44,9 @@ int main(int argc, char *argv[])
 		return 2;
 	}
 
-	auto *window = new SessionWindow(device); // deletes itself when closed
+	auto *session = new Session(device, &app);
+	QObject::connect(session, &Session::unused, session, &QObject::deleteLater);
+	auto *window = new SessionWindow(session); // deletes itself when closed
 	window->show();
 	return app.exec();
 }

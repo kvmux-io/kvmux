@@ -1,5 +1,7 @@
 #include "core/keymap.h"
 
+#include <QString>
+
 #include <iterator>
 
 namespace kvmux {
@@ -223,6 +225,49 @@ bool hidUsageForAscii(char character, quint16 *usage, bool *shift)
 		}
 	}
 	return false;
+}
+
+quint16 hidUsageForKeyName(QStringView name, bool *needsShift)
+{
+	if (needsShift)
+		*needsShift = false;
+	static const struct {
+		const char *name;
+		quint16 usage;
+	} names[] = {
+		{"enter", 0x28}, {"return", 0x28}, {"esc", 0x29}, {"escape", 0x29}, {"backspace", 0x2A}, {"tab", 0x2B},
+		{"space", 0x2C}, {"minus", 0x2D}, {"equal", 0x2E}, {"plus", 0x2E}, {"leftbracket", 0x2F}, {"rightbracket", 0x30},
+		{"backslash", 0x31}, {"semicolon", 0x33}, {"quote", 0x34}, {"grave", 0x35}, {"comma", 0x36},
+		{"period", 0x37}, {"slash", 0x38}, {"capslock", 0x39}, {"printscreen", 0x46}, {"scrolllock", 0x47},
+		{"pause", 0x48}, {"insert", 0x49}, {"home", 0x4A}, {"pageup", 0x4B}, {"delete", 0x4C}, {"del", 0x4C},
+		{"end", 0x4D}, {"pagedown", 0x4E}, {"right", 0x4F}, {"left", 0x50}, {"down", 0x51}, {"up", 0x52},
+		{"menu", 0x65}, {"ctrl", 0xE0}, {"control", 0xE0}, {"shift", 0xE1}, {"alt", 0xE2}, {"option", 0xE2},
+		{"win", 0xE3}, {"meta", 0xE3}, {"cmd", 0xE3}, {"super", 0xE3},
+		{"rightctrl", 0xE4}, {"rightshift", 0xE5}, {"rightalt", 0xE6}, {"altgr", 0xE6}, {"rightwin", 0xE7},
+	};
+	const QString lower = name.toString().toLower();
+	for (const auto &entry : names) {
+		if (lower == QLatin1String(entry.name))
+			return entry.usage;
+	}
+	if (lower.size() >= 2 && lower.size() <= 3 && lower.at(0) == QLatin1Char('f')) {
+		bool isNumber = false;
+		const int number = lower.mid(1).toInt(&isNumber);
+		if (isNumber && number >= 1 && number <= 12)
+			return quint16(0x3A + number - 1);
+	}
+	if (name.size() == 1 && name.at(0).unicode() < 128) {
+		quint16 usage = 0;
+		bool shift = false;
+		// Letters without regard to case: "ctrl+C" is Ctrl and C, not Ctrl, Shift and C.
+		const char character = name.at(0).isLetter() ? lower.at(0).toLatin1() : name.at(0).toLatin1();
+		if (hidUsageForAscii(character, &usage, &shift)) {
+			if (needsShift)
+				*needsShift = shift;
+			return usage;
+		}
+	}
+	return 0;
 }
 
 } // namespace kvmux

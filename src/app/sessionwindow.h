@@ -1,21 +1,25 @@
 #pragma once
 
 #include "core/device.h"
-#include "core/videofeed.h"
+#include "core/session.h"
 
 #include <QElapsedTimer>
 #include <QMainWindow>
+#include <QPointer>
 
+class ControlBanner;
 class FullScreenBar;
 class QLabel;
 class QMenu;
 class VideoView;
 
-// One window on one device: its picture, its keyboard and mouse, and the menu around them.
+// One window on one session: the device's picture, the person's keyboard and mouse, and the menu
+// around them. When an agent uses the session too, the window shows who has control: while it
+// is the agent, the person only watches, and a banner offers to take control.
 class SessionWindow : public QMainWindow {
 	Q_OBJECT
 public:
-	explicit SessionWindow(kvmux::Device *device, QWidget *parent = nullptr);
+	explicit SessionWindow(kvmux::Session *session, QWidget *parent = nullptr);
 	~SessionWindow() override;
 
 signals:
@@ -33,9 +37,14 @@ private:
 	void toggleFullScreen();
 	void pasteClipboard();
 	void reconnect();
+	void updateControl();
+	bool eventFilter(QObject *watched, QEvent *event) override;
 
+	QPointer<kvmux::Session> m_session;
 	kvmux::Device *m_device = nullptr;
-	kvmux::VideoFeed m_feed;
+	kvmux::VideoFeed *m_feed = nullptr;
+	ControlBanner *m_banner = nullptr;
+	QAction *m_giveControl = nullptr;
 	VideoView *m_view = nullptr;
 	QLabel *m_status = nullptr;
 	QMenu *m_keysMenu = nullptr;

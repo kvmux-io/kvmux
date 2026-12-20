@@ -1,5 +1,6 @@
 #include "sessionwindow.h"
 
+#include "controlbanner.h"
 #include "fullscreenbar.h"
 #include "keygrab.h"
 #include "videosurface.h"
@@ -20,9 +21,10 @@
 
 using namespace kvmux;
 
-SessionWindow::SessionWindow(Device *device, QWidget *parent) : QMainWindow(parent), m_device(device), m_feed(device)
+SessionWindow::SessionWindow(Session *session, QWidget *parent)
+	: QMainWindow(parent), m_session(session), m_device(session->device()), m_feed(session->feed())
 {
-	device->setParent(this);
+	Device *device = m_device;
 	setAttribute(Qt::WA_DeleteOnClose);
 	setWindowTitle(QStringLiteral("%1 - kvmux").arg(device->config().name));
 	resize(1280, 780);
@@ -48,11 +50,11 @@ SessionWindow::SessionWindow(Device *device, QWidget *parent) : QMainWindow(pare
 			m_bar->pointerAt(position);
 	});
 
-	connect(&m_feed, &VideoFeed::frameReady, this, [this] { m_view->showFrame(m_feed.latestFrame()); });
+	connect(m_feed, &VideoFeed::frameReady, this, [this] { m_view->showFrame(m_feed->latestFrame()); });
 	// Pictures stay on the GPU that decoded them while the renderer can draw them from there.
 	// KVMUX_ZEROCOPY=0 turns that off, to compare or to get around a driver.
-	m_feed.setKeepOnGpu(qEnvironmentVariable("KVMUX_ZEROCOPY") != QLatin1String("0"));
-	connect(m_view->surface(), &VideoSurface::gpuPicturesUnusable, this, [this] { m_feed.setKeepOnGpu(false); });
+	m_feed->setKeepOnGpu(qEnvironmentVariable("KVMUX_ZEROCOPY") != QLatin1String("0"));
+	connect(m_view->surface(), &VideoSurface::gpuPicturesUnusable, this, [this] { m_feed->setKeepOnGpu(false); });
 	connect(device, &Device::stateChanged, this, &SessionWindow::updateStatus);
 	connect(device, &Device::stateChanged, this, &SessionWindow::stateChanged);
 	// Queued: the question must not open in the middle of the failing connection.
@@ -64,17 +66,53 @@ SessionWindow::SessionWindow(Device *device, QWidget *parent) : QMainWindow(pare
 	timer->start();
 	m_statusClock.start();
 
-	device->startVideo();
-	device->open();
+	m_banner = new ControlBanner(m_view);
+	m_view->installEventFilter(this); // to keep the banner in its place
+	connect(m_banner, &ControlBanner::takeControlRequested, this, [this] {
+		m_session->setControl(Session::Control::Person);
+		m_view->setFocus();
+	});
+	connect(m_banner, &ControlBanner::giveControlRequested, this, [this] { m_session->setControl(Session::Control::Agent); });
+	connect(session, &Session::changed, this, &SessionWindow::updateControl);
+
+	// The session may be older than this window: show what it has.
+	session->setPersonAttached(true);
+	updateControl();
+	if (m_feed->latestFrame().isValid())
+		m_view->showFrame(m_feed->latestFrame());
 }
 
 SessionWindow::~SessionWindow()
 {
-	// The device is a child, so it would close only after this window's own members are gone,
-	// and its last state change would reach slots that use them (the video feed): close it now,
-	// in silence.
-	m_device->blockSignals(true);
-	m_device->close();
+	if (!m_session)
+		return;
+	// The session can live on, for an agent: it must not call into a window that is going, and
+	// its pictures go back to system memory, where the agent reads them.
+	m_session->disconnect(this);
+	m_device->disconnect(this);
+	m_feed->disconnect(this);
+	m_feed->setKeepOnGpu(false);
+	m_session->setPersonAttached(false);
+}
+
+// Who has control, in the banner, the menu and the picture's input.
+void SessionWindow::updateControl()
+{
+	const bool agentHere = m_session->agentAttached();
+	const bool mine = m_session->control() == Session::Control::Person;
+	m_view->setInputEnabled(mine);
+	m_banner->setState(!agentHere ? ControlBanner::State::Hidden : mine ? ControlBanner::State::PersonHasControl : ControlBanner::State::AgentHasControl);
+	m_banner->place();
+	if (m_giveControl)
+		m_giveControl->setEnabled(agentHere && mine);
+	updateStatus();
+}
+
+bool SessionWindow::eventFilter(QObject *watched, QEvent *event)
+{
+	if (watched == m_view && event->type() == QEvent::Resize)
+		m_banner->place();
+	return QMainWindow::eventFilter(watched, event);
 }
 
 void SessionWindow::buildMenus()
@@ -83,6 +121,8 @@ void SessionWindow::buildMenus()
 	QMenu *session = menuBar()->addMenu(tr("Session"));
 	QAction *again = session->addAction(tr("Reconnect"), this, &SessionWindow::reconnect);
 	again->setShortcut(QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_R));
+	m_giveControl = session->addAction(tr("Give Control Back to the Agent"), this, [this] { m_session->setControl(Session::Control::Agent); });
+	m_giveControl->setEnabled(false);
 	session->addSeparator();
 	QAction *closeWindow = session->addAction(tr("Close"), this, &SessionWindow::close);
 	closeWindow->setShortcut(QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_W));
@@ -155,7 +195,10 @@ void SessionWindow::buildMenus()
 	};
 	for (const auto &combination : combinations) {
 		const QList<quint16> usages = combination.usages;
-		keys->addAction(tr(combination.title), this, [this, usages] { m_device->tapKeys(usages); });
+		keys->addAction(tr(combination.title), this, [this, usages] {
+			if (m_view->inputEnabled())
+				m_device->tapKeys(usages);
+		});
 	}
 }
 
@@ -194,7 +237,7 @@ void SessionWindow::reconnect()
 void SessionWindow::pasteClipboard()
 {
 	const QString text = QGuiApplication::clipboard()->text();
-	if (text.isEmpty())
+	if (text.isEmpty() || !m_view->inputEnabled())
 		return;
 	m_view->releaseAllKeys();
 	m_device->pasteText(text);
@@ -213,13 +256,16 @@ void SessionWindow::updateStatus()
 	if (!m_device->stateMessage().isEmpty())
 		text += QStringLiteral(": ") + m_device->stateMessage();
 
-	const VideoFeed::Stats stats = m_feed.stats();
+	if (m_session->agentAttached())
+		text += m_session->control() == Session::Control::Agent ? tr("   an agent has control") : tr("   you have control, an agent waits");
+
+	const VideoFeed::Stats stats = m_feed->stats();
 	const qint64 elapsed = m_statusClock.restart();
 	const QSize picture = m_view->pictureSize();
 	if (m_device->state() == Device::State::Connected && picture.isValid() && elapsed > 0) {
 		const double rate = (stats.frames - m_lastFrames) * 1000.0 / elapsed;
 		text += QStringLiteral("   %1x%2   %3 fps   %4").arg(picture.width()).arg(picture.height())
-					.arg(rate, 0, 'f', 0).arg(m_feed.description());
+					.arg(rate, 0, 'f', 0).arg(m_feed->description());
 		if (m_view->surface()->drawsFromGpu())
 			text += tr(", no copy");
 		if (stats.dropped || stats.errors)

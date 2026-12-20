@@ -1,18 +1,23 @@
 #pragma once
 
 #include "core/devicestore.h"
+#include "core/mcp/mcphttp.h"
+#include "core/mcp/mcpserver.h"
 #include "core/secretstore.h"
+#include "core/sessionmanager.h"
 
 #include <QHash>
 #include <QMainWindow>
 #include <QPointer>
 
 class QAction;
+class QLabel;
 class QListWidget;
 class QListWidgetItem;
 class SessionWindow;
 
 // The device list: add, edit, remove, and open a window on each. Several can be open at once.
+// It also holds what agents connect to: the sessions, and the MCP server when it is switched on.
 class MainWindow : public QMainWindow {
 	Q_OBJECT
 public:
@@ -25,12 +30,19 @@ private:
 	void editDevice();
 	void removeDevice();
 	void connectDevice();
-	void openSession(kvmux::DeviceConfig config);
+	void showSession(kvmux::Session *session);
 	void updateActions();
+	void buildAgentsMenu();
+	void applyAgentSettings();
 
 	kvmux::DeviceStore m_store;
 	kvmux::SecretStore m_secrets;
 	QListWidget *m_list = nullptr;
 	QAction *m_connect = nullptr, *m_edit = nullptr, *m_remove = nullptr;
-	QHash<QString, QPointer<SessionWindow>> m_sessions;
+	kvmux::SessionManager m_manager{&m_store, &m_secrets};
+	kvmux::McpServer m_mcp{&m_manager};
+	kvmux::McpHttpServer m_http{&m_mcp};
+	QAction *m_allowAgents = nullptr, *m_showAgents = nullptr, *m_copyAgentSetup = nullptr;
+	QLabel *m_agentStatus = nullptr;
+	QHash<QString, QPointer<SessionWindow>> m_windows;
 };
