@@ -93,6 +93,7 @@ private:
 	bool m_relative = false;
 	bool m_captured = false;
 	QPoint m_captureAnchor;       // where the pointer is held, on the screen
+	QPoint m_captureFrom;         // where it was after the last move was taken
 	QPoint m_relativePending;     // movement not yet sent
 	bool m_releaseArmed = false;  // Ctrl and Alt are down, and nothing else was pressed since
 };

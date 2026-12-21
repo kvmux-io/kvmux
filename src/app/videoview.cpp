@@ -140,6 +140,7 @@ void VideoView::setCaptured(bool captured)
 		// Held in the middle of the picture: far from every edge, so a fast move stays inside.
 		m_captureAnchor = mapToGlobal(rect().center());
 		QCursor::setPos(m_captureAnchor);
+		m_captureFrom = QCursor::pos();
 		grabMouse();
 	} else {
 		releaseMouse();
@@ -326,10 +327,13 @@ bool VideoView::handleMouse(QEvent *event, const QPointF &position)
 		switch (event->type()) {
 		case QEvent::MouseMove: {
 			const QPoint now = QCursor::pos();
-			if (now == m_captureAnchor)
+			if (now == m_captureFrom)
 				break; // the move that put the pointer back
-			m_relativePending += now - m_captureAnchor;
+			m_relativePending += now - m_captureFrom;
 			QCursor::setPos(m_captureAnchor);
+			// Where the next movement is measured from: the anchor, or, on a system that
+			// does not let a program place the pointer (Wayland), wherever it still is.
+			m_captureFrom = QCursor::pos();
 			if (!m_moveTimer.isActive()) {
 				sendPendingRelative();
 				m_moveTimer.start();
