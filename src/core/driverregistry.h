@@ -37,6 +37,7 @@ public:
 		int minimum = 0, maximum = 0, fallback = 0;
 		QString unit;     // Number: after the value, for example "MB"
 		QString zeroText; // Number: what a person reads for 0, when 0 means something special
+		QString help;     // what the setting is, for someone who does not know the word; may be empty
 	};
 
 	struct Driver {

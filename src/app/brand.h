@@ -10,6 +10,10 @@ namespace Brand {
 // What the tray icon says: nothing open, a device open, or an agent in control of one.
 enum class TrayState { Plain, Connected, AgentControl };
 
+// Where kvmux lives on the web, and where its sources are.
+inline QString website() { return QStringLiteral("https://kvmux.io"); }
+inline QString sourceAddress() { return QStringLiteral("https://github.com/kvmux-io/kvmux"); }
+
 QIcon appIcon();
 // The icon for the tray of this system as it looks now: a mask that macOS colours itself, and
 // black or white elsewhere, to stand out from the bar.

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "mainwindow.h"
 
+#include "aboutpage.h"
 #include "brand.h"
 #include "clitool.h"
 
@@ -15,6 +16,11 @@
 #include "core/driverregistry.h"
 
 #include <QClipboard>
+#include <QCollator>
+#include <QComboBox>
+#include <QDateTime>
+#include <QDesktopServices>
+#include <QLineEdit>
 #include <QGuiApplication>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -80,6 +86,33 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent)
 	m_connect = button(tr("Connect"), "primary", &MainWindow::connectDevice);
 	layout->addLayout(top);
 
+	// What the list shows, in what order, and as rows or tiles.
+	QSettings settings;
+	auto *tools = new QHBoxLayout;
+	tools->setSpacing(8);
+	m_search = new QLineEdit(page);
+	m_search->setObjectName(QStringLiteral("deviceSearch"));
+	m_search->setAccessibleName(tr("Search"));
+	m_search->setPlaceholderText(tr("Search by name, type or address"));
+	m_search->setClearButtonEnabled(true);
+	tools->addWidget(m_search, 1);
+	m_sort = new QComboBox(page);
+	m_sort->setObjectName(QStringLiteral("deviceSort"));
+	m_sort->setAccessibleName(tr("Order"));
+	m_sort->setToolTip(tr("The order of the list. Devices can be dragged in your own order only."));
+	m_sort->addItem(tr("My own order"), QStringLiteral("custom"));
+	m_sort->addItem(tr("By type"), QStringLiteral("type"));
+	m_sort->addItem(tr("By name"), QStringLiteral("name"));
+	m_sort->addItem(tr("Recently connected"), QStringLiteral("recent"));
+	m_sort->setCurrentIndex(qMax(0, m_sort->findData(settings.value(QStringLiteral("list/order")).toString())));
+	tools->addWidget(m_sort);
+	m_view = new QToolButton(page);
+	m_view->setObjectName(QStringLiteral("deviceView"));
+	m_view->setCheckable(true);
+	m_view->setChecked(settings.value(QStringLiteral("list/grid"), false).toBool());
+	tools->addWidget(m_view);
+	layout->addLayout(tools);
+
 	m_list = new DeviceList(page);
 	m_list->setObjectName(QStringLiteral("deviceList"));
 	m_list->setItemDelegate(new DeviceDelegate(m_list));
@@ -91,6 +124,25 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent)
 	connect(m_list, &DeviceList::orderChanged, this, &MainWindow::saveOrder);
 	m_list->viewport()->installEventFilter(this); // the menu button of a row
 	layout->addWidget(m_list, 1);
+	m_list->setGrid(m_view->isChecked());
+	connect(m_search, &QLineEdit::textChanged, this, &MainWindow::refresh);
+	connect(m_sort, &QComboBox::currentIndexChanged, this, [this] {
+		QSettings().setValue(QStringLiteral("list/order"), m_sort->currentData());
+		refresh();
+	});
+	connect(m_view, &QToolButton::toggled, this, [this](bool grid) {
+		QSettings().setValue(QStringLiteral("list/grid"), grid);
+		m_list->setGrid(grid);
+		showViewButton();
+		refresh();
+	});
+	connect(Theme::instance(), &Theme::changed, this, &MainWindow::showViewButton);
+	showViewButton();
+	auto *find = new QShortcut(QKeySequence::Find, page);
+	connect(find, &QShortcut::activated, this, [this] {
+		m_search->setFocus();
+		m_search->selectAll();
+	});
 	m_pages = new QStackedWidget(this);
 	m_pages->addWidget(page);
 	setCentralWidget(m_pages);
@@ -109,6 +161,7 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent)
 	statusBar()->showMessage(m_store.path());
 	buildAgentsMenu();
 	buildToolsMenu();
+	buildHelpMenu();
 	buildAppearanceButton();
 	buildTray();
 	refresh();
@@ -168,7 +221,40 @@ void MainWindow::refresh()
 {
 	const QString selected = selectedId();
 	m_list->clear();
+
+	// Only the devices that have every word of the search in their name, type or address.
+	const DriverRegistry &registry = DriverRegistry::instance();
+	const auto typeOf = [&registry](const DeviceConfig &config) {
+		const DriverRegistry::Driver *driver = registry.driver(config.driver);
+		return driver ? driver->title : config.driver;
+	};
+	const QStringList words = m_search->text().toCaseFolded().split(QLatin1Char(' '), Qt::SkipEmptyParts);
+	QList<DeviceConfig> listed;
 	for (const DeviceConfig &config : m_store.devices()) {
+		const QString all = (config.name + QLatin1Char(' ') + typeOf(config) + QLatin1Char(' ') + config.driver + QLatin1Char(' ') + config.url.host()).toCaseFolded();
+		if (std::all_of(words.cbegin(), words.cend(), [&all](const QString &word) { return all.contains(word); }))
+			listed.append(config);
+	}
+	// In the chosen order; what is equal keeps the person's own order.
+	const QString order = m_sort->currentData().toString();
+	QCollator text;
+	text.setNumericMode(true); // vm2 before vm10
+	text.setCaseSensitivity(Qt::CaseInsensitive);
+	if (order == QLatin1String("name")) {
+		std::stable_sort(listed.begin(), listed.end(), [&text](const DeviceConfig &a, const DeviceConfig &b) { return text.compare(a.name, b.name) < 0; });
+	} else if (order == QLatin1String("type")) {
+		std::stable_sort(listed.begin(), listed.end(), [&](const DeviceConfig &a, const DeviceConfig &b) {
+			const int byType = text.compare(typeOf(a), typeOf(b));
+			return byType != 0 ? byType < 0 : text.compare(a.name, b.name) < 0;
+		});
+	} else if (order == QLatin1String("recent")) {
+		QSettings settings;
+		const auto when = [&settings](const DeviceConfig &config) { return settings.value(QStringLiteral("recent/") + config.id).toLongLong(); };
+		std::stable_sort(listed.begin(), listed.end(), [&when](const DeviceConfig &a, const DeviceConfig &b) { return when(a) > when(b); });
+	}
+	m_list->setMovable(order == QLatin1String("custom") && words.isEmpty());
+
+	for (const DeviceConfig &config : std::as_const(listed)) {
 		QString state;
 		DeviceDelegate::State shown = DeviceDelegate::Idle;
 		if (const Session *session = m_manager.session(config.id)) {
@@ -204,9 +290,9 @@ void MainWindow::refresh()
 	updateThumbnails();
 	updateTray();
 	const int count = int(m_store.devices().size());
-	m_subtitle->setText(count ? tr("%n saved", nullptr, count) : tr("None yet"));
+	m_subtitle->setText(!count ? tr("None yet") : listed.size() < count ? tr("%1 of %2 shown").arg(listed.size()).arg(count) : tr("%n saved", nullptr, count));
 	if (m_list->count() == 0) {
-		auto *hint = new QListWidgetItem(tr("No devices yet.\nAdd... enters your first KVM."), m_list);
+		auto *hint = new QListWidgetItem(count ? tr("No device matches the search.") : tr("No devices yet.\nAdd... enters your first KVM."), m_list);
 		hint->setFlags(Qt::NoItemFlags);
 		hint->setData(DeviceDelegate::StateRole, int(DeviceDelegate::Hint));
 	}
@@ -313,6 +399,43 @@ void MainWindow::closePages()
 	m_list->setFocus();
 }
 
+void MainWindow::noteConnected(const QString &deviceId)
+{
+	QSettings().setValue(QStringLiteral("recent/") + deviceId, QDateTime::currentMSecsSinceEpoch());
+	if (m_sort->currentData().toString() == QLatin1String("recent"))
+		refresh();
+}
+
+// The button that changes between rows and tiles: its picture is what a click gives.
+void MainWindow::showViewButton()
+{
+	const bool grid = m_view->isChecked();
+	const qreal ratio = devicePixelRatioF();
+	QPixmap picture(QSize(16, 16) * ratio);
+	picture.setDevicePixelRatio(ratio);
+	picture.fill(Qt::transparent);
+	{
+		QPainter painter(&picture);
+		painter.setRenderHint(QPainter::Antialiasing);
+		const QColor colour = Theme::instance()->colours().secondary;
+		if (grid) { // to rows: three lines
+			painter.setPen(QPen(colour, 1.6, Qt::SolidLine, Qt::RoundCap));
+			for (qreal y : {4.0, 8.0, 12.0})
+				painter.drawLine(QPointF(2.5, y), QPointF(13.5, y));
+		} else { // to tiles: four squares
+			painter.setPen(QPen(colour, 1.4));
+			painter.setBrush(Qt::NoBrush);
+			for (qreal x : {2.5, 9.5}) {
+				for (qreal y : {2.5, 9.5})
+					painter.drawRoundedRect(QRectF(x, y, 4, 4), 1, 1);
+			}
+		}
+	}
+	m_view->setIcon(QIcon(picture));
+	m_view->setAccessibleName(grid ? tr("Show as a list") : tr("Show as a grid"));
+	m_view->setToolTip(m_view->accessibleName());
+}
+
 // After a row was dragged: the list's order becomes the saved one.
 void MainWindow::saveOrder()
 {
@@ -335,7 +458,7 @@ bool MainWindow::eventFilter(QObject *watched, QEvent *event)
 			const auto *mouse = static_cast<QMouseEvent *>(event);
 			const QListWidgetItem *item = m_list->itemAt(mouse->position().toPoint());
 			if (mouse->button() == Qt::LeftButton && item && !item->data(DeviceDelegate::IdRole).toString().isEmpty()
-				&& DeviceDelegate::menuRect(m_list->visualItemRect(item)).contains(mouse->position().toPoint())) {
+				&& DeviceDelegate::menuRect(m_list->visualItemRect(item), m_list->isGrid()).contains(mouse->position().toPoint())) {
 				showDeviceMenu(mouse->position().toPoint());
 				return true;
 			}
@@ -382,6 +505,7 @@ void MainWindow::removeDevice()
 	}
 	m_store.remove(config->id);
 	m_secrets.remove(config->id);
+	QSettings().remove(QStringLiteral("recent/") + config->id);
 }
 
 void MainWindow::connectDevice()
@@ -399,10 +523,12 @@ void MainWindow::connectDevice()
 		return;
 	}
 	const auto show = [this](Session *session, const QString &error) {
-		if (session)
+		if (session) {
+			noteConnected(SessionManager::deviceIdOf(session->id()));
 			showSession(session);
-		else
+		} else {
 			QMessageBox::warning(this, windowTitle(), error);
+		}
 	};
 	// The saved password first: a device without one is asked for it here, before anything
 	// is sent to it.
@@ -448,11 +574,13 @@ void MainWindow::openPortPage(const DeviceConfig &config, const QString &passwor
 	});
 	connect(page, &PortPage::chosen, this, [this, id, password](const QString &portId, const QString &portName) {
 		closePages();
-		m_manager.open(id, portId, portName, [this](Session *session, const QString &error) {
-			if (session)
+		m_manager.open(id, portId, portName, [this, id](Session *session, const QString &error) {
+			if (session) {
+				noteConnected(id);
 				showSession(session);
-			else
+			} else {
 				QMessageBox::warning(this, windowTitle(), error);
+			}
 		}, password);
 	});
 }
@@ -599,6 +727,31 @@ void MainWindow::buildToolsMenu()
 				QMessageBox::warning(this, tr("Install Command Line Tool"), message);
 		});
 	});
+}
+
+void MainWindow::buildHelpMenu()
+{
+	QMenu *help = menuBar()->addMenu(tr("Help"));
+	QAction *about = help->addAction(tr("About kvmux"), this, &MainWindow::openAboutPage);
+	about->setObjectName(QStringLiteral("helpAbout"));
+	about->setMenuRole(QAction::AboutRole); // on a Mac it belongs in the program's own menu
+	QAction *website = help->addAction(tr("Website"), this, [] { QDesktopServices::openUrl(QUrl(Brand::website())); });
+	website->setObjectName(QStringLiteral("helpWebsite"));
+	website->setMenuRole(QAction::NoRole);
+}
+
+// About is a page of this window, as everything else that is not a session.
+void MainWindow::openAboutPage()
+{
+	closePages();
+	auto *page = new AboutPage(m_pages);
+	m_pages->addWidget(page);
+	m_pages->setCurrentWidget(page);
+	connect(page, &EditPage::closed, this, &MainWindow::closePages);
+	setWindowState(windowState() & ~Qt::WindowMinimized);
+	show();
+	raise();
+	activateWindow();
 }
 
 void MainWindow::buildAgentsMenu()

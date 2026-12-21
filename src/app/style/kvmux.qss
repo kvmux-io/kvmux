@@ -89,6 +89,10 @@ QFrame#failurePanel { background: @surface; border: 1px solid @border; border-ra
 QStatusBar QToolButton { background: transparent; border: none; padding: 2px 8px; color: @secondary; }
 QStatusBar QToolButton:hover { background: @hover; color: @text; }
 
+/* The switch between rows and tiles, beside the search */
+QToolButton#deviceView { background: @surface; border: 1px solid @border; border-radius: 7px; padding: 7px; }
+QToolButton#deviceView:hover { background: @hover; }
+
 /* The device list: the rows are painted by DeviceDelegate */
 QListWidget#deviceList { background: transparent; border: none; outline: none; padding: 0; }
 QListWidget#deviceList::item, QListWidget#deviceList::item:hover, QListWidget#deviceList::item:selected { background: transparent; padding: 0; }

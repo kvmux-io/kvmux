@@ -19,6 +19,7 @@ qt_add_executable(kvmux WIN32 MACOSX_BUNDLE
 	keygrab.h keygrab.cpp
 	fullscreenbar.h fullscreenbar.cpp
 	devicelist.h devicelist.cpp
+	aboutpage.h aboutpage.cpp
 	portpage.h portpage.cpp
 	sidepane.h sidepane.cpp
 	mediapanel.h mediapanel.cpp
@@ -63,6 +64,10 @@ foreach(scale 1x 2x)
 		endforeach()
 	endforeach()
 endforeach()
+# The wide picture with the tagline, for the About page.
+set(tagline ${CMAKE_SOURCE_DIR}/branding/github/social-preview-1280x640.png)
+set_source_files_properties(${tagline} PROPERTIES QT_RESOURCE_ALIAS about/many-machines.png)
+list(APPEND brand_files ${tagline})
 qt_add_resources(kvmux "brand" PREFIX "/brand" FILES ${brand_files})
 
 kvmux_windows_resources(kvmux "kvmux")

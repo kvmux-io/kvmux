@@ -12,6 +12,8 @@
 #include <QPointer>
 
 class QAction;
+class QComboBox;
+class QLineEdit;
 class QLabel;
 class DeviceList;
 class QListWidgetItem;
@@ -50,6 +52,11 @@ private:
 	// The page that lets the person pick one of a device's machines, then opens it.
 	void openPortPage(const kvmux::DeviceConfig &config, const QString &password);
 	void buildToolsMenu();
+	void buildHelpMenu();
+	void openAboutPage();
+	// Remembers when a device was last connected to, for the order "recently connected".
+	void noteConnected(const QString &deviceId);
+	void showViewButton();
 	void showDeviceMenu(const QPoint &position);
 	void applyAgentSettings();
 	void buildTray();
@@ -59,6 +66,9 @@ private:
 	kvmux::SecretStore m_secrets;
 	DeviceList *m_list = nullptr;
 	QPushButton *m_connect = nullptr;
+	QLineEdit *m_search = nullptr; // shows only the devices that match
+	QComboBox *m_sort = nullptr;   // the order of the list
+	QToolButton *m_view = nullptr; // rows or tiles
 	QStackedWidget *m_pages = nullptr; // the list, and over it what edits a device
 	QLabel *m_subtitle = nullptr;
 	kvmux::SessionManager m_manager{&m_store, &m_secrets};

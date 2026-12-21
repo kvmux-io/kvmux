@@ -55,17 +55,20 @@ void registerBuiltinDrivers()
 			 {QStringLiteral("h265"), QStringLiteral("H.265")}}},
 		 {QStringLiteral("sound"), QStringLiteral("Sound"), QStringLiteral("Whether the machine's sound plays on this computer"),
 			{{QString(), QStringLiteral("On this computer")}, {QStringLiteral("off"), QStringLiteral("Not played")}}}}});
+	DriverRegistry::Field proxmoxGuest{QStringLiteral("vmid"), QStringLiteral("VM ID"), QStringLiteral("A guest's number, for example 100. Empty: choose when connecting")};
+	proxmoxGuest.help = QStringLiteral("The number Proxmox VE gives each virtual machine and container, shown before its name in the web interface. Leave it empty to pick from a list each time you connect.");
+	DriverRegistry::Field proxmoxNode{QStringLiteral("node"), QStringLiteral("Node"), QStringLiteral("Found by itself when empty")};
+	proxmoxNode.help = QStringLiteral("A node is one physical server of a Proxmox VE cluster, by its name in the web interface's tree, for example pve1. The guest runs on one of them. Leave it empty: kvmux asks the server which node the guest is on.");
 	DriverRegistry::instance().add({QStringLiteral("proxmox"), QStringLiteral("Proxmox VE console"),
 		[](const DeviceConfig &config, QObject *parent) -> Device * { return new ProxmoxDevice(config, parent); },
 		QStringLiteral("https://pve.example:8006"), QStringLiteral("root@pam"),
 		QStringLiteral("A login such as root@pam, or an API token: user@realm!token, with its secret as the password"),
-		{{QStringLiteral("vmid"), QStringLiteral("VM ID"), QStringLiteral("A guest's number, for example 100. Empty: choose when connecting")},
-		 {QStringLiteral("node"), QStringLiteral("Node"), QStringLiteral("Found by itself when empty")}},
+		{proxmoxGuest, proxmoxNode},
 		QStringLiteral("vmid")});
 	DriverRegistry::instance().add({QStringLiteral("vnc"), QStringLiteral("VNC server"),
 		[](const DeviceConfig &config, QObject *parent) -> Device * { return new VncDevice(config, parent); },
 		QStringLiteral("vnc://pc.example:5900"), QString(),
-		QStringLiteral("Not needed for a VNC password alone"), {}, {}, true});
+		QStringLiteral("Not needed for a VNC password alone. A Mac wants the name of one of its accounts, and that account's password"), {}, {}, true});
 #ifdef KVMUX_HAVE_RDP
 	DriverRegistry::instance().add({QStringLiteral("rdp"), QStringLiteral("Windows Remote Desktop (RDP)"),
 		[](const DeviceConfig &config, QObject *parent) -> Device * { return new RdpDevice(config, parent); },

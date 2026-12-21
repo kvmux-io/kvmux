@@ -16,7 +16,7 @@ void DeviceList::mousePressEvent(QMouseEvent *event)
 	if (event->button() == Qt::LeftButton) {
 		QListWidgetItem *item = itemAt(event->position().toPoint());
 		if (item && !item->data(DeviceDelegate::IdRole).toString().isEmpty()
-			&& !DeviceDelegate::menuRect(visualItemRect(item)).contains(event->position().toPoint())) {
+			&& !DeviceDelegate::menuRect(visualItemRect(item), m_grid).contains(event->position().toPoint())) {
 			m_pressed = item;
 			m_pressedAt = event->position().toPoint();
 		}
@@ -28,7 +28,7 @@ void DeviceList::mouseMoveEvent(QMouseEvent *event)
 {
 	const QPoint at = event->position().toPoint();
 	if (!m_moving) {
-		if (!m_pressed || !(event->buttons() & Qt::LeftButton) || count() < 2
+		if (!m_movable || !m_pressed || !(event->buttons() & Qt::LeftButton) || count() < 2
 			|| (at - m_pressedAt).manhattanLength() < QApplication::startDragDistance()) {
 			QListWidget::mouseMoveEvent(event);
 			return;
@@ -40,7 +40,7 @@ void DeviceList::mouseMoveEvent(QMouseEvent *event)
 		verticalScrollBar()->setValue(verticalScrollBar()->value() - 12);
 	else if (at.y() > viewport()->height())
 		verticalScrollBar()->setValue(verticalScrollBar()->value() + 12);
-	m_place = placeAt(at.y());
+	m_place = placeAt(at);
 	if (m_card)
 		m_card->move(m_card->parentWidget()->mapFromGlobal(event->globalPosition().toPoint()) - m_hotSpot);
 	viewport()->update();
@@ -65,12 +65,36 @@ void DeviceList::keyPressEvent(QKeyEvent *event)
 	QListWidget::keyPressEvent(event);
 }
 
-// The place a pointer at that height means: before the first row whose middle is below it.
-int DeviceList::placeAt(int y) const
+void DeviceList::setGrid(bool grid)
+{
+	m_grid = grid;
+	setProperty("grid", grid); // DeviceDelegate paints tiles
+	setViewMode(grid ? QListView::IconMode : QListView::ListMode);
+	if (grid) {
+		setMovement(QListView::Static);
+		setResizeMode(QListView::Adjust);
+		setWrapping(true);
+		setDragEnabled(false);
+	}
+	setSpacing(0);
+	scheduleDelayedItemsLayout();
+}
+
+// The place a pointer there means. Rows: before the first row whose middle is below it. Tiles:
+// before the first tile that is in a later line, or in the pointer's line with its middle to
+// the right.
+int DeviceList::placeAt(const QPoint &at) const
 {
 	int place = 0;
-	while (place < count() && visualItemRect(item(place)).center().y() < y)
-		++place;
+	for (; place < count(); ++place) {
+		const QRect tile = visualItemRect(item(place));
+		if (!m_grid) {
+			if (tile.center().y() >= at.y())
+				break;
+		} else if (at.y() < tile.top() || (at.y() <= tile.bottom() && at.x() < tile.center().x())) {
+			break;
+		}
+	}
 	return place;
 }
 
@@ -139,12 +163,19 @@ void DeviceList::paintEvent(QPaintEvent *event)
 	QListWidget::paintEvent(event);
 	if (!m_moving || m_place < 0 || count() == 0)
 		return;
-	// A line in the gap where the row would go.
-	const int gap = spacing();
-	const int y = m_place < count() ? visualItemRect(item(m_place)).top() - gap : visualItemRect(item(count() - 1)).bottom() + 1 + gap;
 	QPainter painter(viewport());
 	painter.setRenderHint(QPainter::Antialiasing);
 	painter.setPen(QPen(Theme::instance()->colours().accent, 3, Qt::SolidLine, Qt::RoundCap));
+	if (m_grid) {
+		// A line at the side of the tile it would go before, or after the last one.
+		const QRect tile = visualItemRect(item(qMin(m_place, count() - 1)));
+		const int x = qBound(2, m_place < count() ? tile.left() : tile.right() + 1, viewport()->width() - 2);
+		painter.drawLine(QPointF(x, tile.top() + 12), QPointF(x, tile.bottom() - 12));
+		return;
+	}
+	// A line in the gap where the row would go.
+	const int gap = spacing();
+	const int y = m_place < count() ? visualItemRect(item(m_place)).top() - gap : visualItemRect(item(count() - 1)).bottom() + 1 + gap;
 	const int line = qBound(2, y, viewport()->height() - 2);
 	painter.drawLine(QPointF(10, line), QPointF(viewport()->width() - 10, line));
 }

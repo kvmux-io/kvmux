@@ -34,12 +34,16 @@ QFormLayout *makeForm()
 	return form;
 }
 
-QUrl addressOf(const QString &typed)
+// A bare host gets the scheme of its type's example address: https for the KVMs (they serve
+// nothing useful over plain HTTP), vnc for a VNC server.
+QUrl addressOf(const QString &typed, const QString &driverName)
 {
 	QString address = typed.trimmed();
-	// A bare host means HTTPS: these devices serve nothing useful over plain HTTP.
-	if (!address.isEmpty() && !address.contains(QLatin1String("://")))
-		address.prepend(QStringLiteral("https://"));
+	if (!address.isEmpty() && !address.contains(QLatin1String("://"))) {
+		const DriverRegistry::Driver *driver = DriverRegistry::instance().driver(driverName);
+		const QString scheme = driver ? QUrl(driver->addressHint).scheme() : QString();
+		address.prepend((scheme.isEmpty() ? QStringLiteral("https") : scheme) + QLatin1String("://"));
+	}
 	return QUrl(address);
 }
 
@@ -257,6 +261,12 @@ void DevicePage::driverChanged()
 		}
 		input->setObjectName(QStringLiteral("deviceSetting_") + field.key);
 		m_form->addRow(field.label, input);
+		// What the word means, on the field and on its label.
+		if (!field.help.isEmpty()) {
+			input->setToolTip(field.help);
+			if (QWidget *label = m_form->labelForField(input))
+				label->setToolTip(field.help);
+		}
 		m_fields.insert(field.key, input);
 	}
 }
@@ -285,7 +295,7 @@ QString DevicePage::fieldValue(const QWidget *field)
 DeviceConfig DevicePage::draft() const
 {
 	DeviceConfig config = m_config;
-	const QUrl url = addressOf(m_url->text());
+	const QUrl url = addressOf(m_url->text(), m_driver->currentData().toString());
 	config.url = url;
 	config.name = m_name->text().trimmed().isEmpty() ? url.host() : m_name->text().trimmed();
 	config.driver = m_driver->currentData().toString();
@@ -318,7 +328,7 @@ bool DevicePage::isChanged() const
 
 bool DevicePage::save()
 {
-	const QUrl url = addressOf(m_url->text());
+	const QUrl url = addressOf(m_url->text(), m_driver->currentData().toString());
 	if (!url.isValid() || url.host().isEmpty()) {
 		QMessageBox::warning(this, window()->windowTitle(), tr("Enter the device's address, for example %1.").arg(m_url->placeholderText()));
 		m_url->setFocus();

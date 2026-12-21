@@ -17,6 +17,11 @@ public:
 	using QListWidget::QListWidget;
 
 	bool isMoving() const { return m_moving; }
+	// Tiles side by side, in the place of rows.
+	void setGrid(bool grid);
+	bool isGrid() const { return m_grid; }
+	// Whether rows can be moved: not while the list is sorted or shows only some of them.
+	void setMovable(bool movable) { m_movable = movable; }
 
 signals:
 	void orderChanged();
@@ -31,11 +36,11 @@ protected:
 private:
 	void begin();
 	void end(bool drop);
-	int placeAt(int y) const;
+	int placeAt(const QPoint &at) const;
 
 	QListWidgetItem *m_pressed = nullptr;
 	QPoint m_pressedAt;
-	bool m_moving = false;
+	bool m_moving = false, m_grid = false, m_movable = true;
 	int m_place = -1; // the row the dragged one would be put before; count() for the end
 	QPointer<QLabel> m_card;
 	QPoint m_hotSpot;

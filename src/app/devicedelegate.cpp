@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "devicedelegate.h"
 
+#include <QAbstractItemView>
+
 #include "theme.h"
 
 #include <QPainter>
@@ -147,8 +149,10 @@ void DeviceDelegate::paintKind(QPainter *painter, const QRectF &square, const QS
 	painter->restore();
 }
 
-QRect DeviceDelegate::menuRect(const QRect &row)
+QRect DeviceDelegate::menuRect(const QRect &row, bool grid)
 {
+	if (grid)
+		return QRect(row.right() - 6 - 28, row.bottom() - 8 - 40, 28, 40);
 	return QRect(row.right() - 2 - 34, row.top() + 3, 34, row.height() - 6);
 }
 
@@ -156,6 +160,10 @@ void DeviceDelegate::paint(QPainter *painter, const QStyleOptionViewItem &option
 {
 	const Theme::Colours &c = Theme::instance()->colours();
 	const State state = State(index.data(StateRole).toInt());
+	if (state != Hint && option.widget && option.widget->property("grid").toBool()) {
+		paintTile(painter, option, index);
+		return;
+	}
 	const QRectF card = QRectF(option.rect).adjusted(2, 3, -2, -3);
 
 	painter->save();
@@ -244,8 +252,82 @@ void DeviceDelegate::paint(QPainter *painter, const QStyleOptionViewItem &option
 	painter->restore();
 }
 
+void DeviceDelegate::paintTile(QPainter *painter, const QStyleOptionViewItem &option, const QModelIndex &index) const
+{
+	const Theme::Colours &c = Theme::instance()->colours();
+	const State state = State(index.data(StateRole).toInt());
+	const QRectF card = QRectF(option.rect).adjusted(4, 4, -4, -4);
+	const bool selected = option.state & QStyle::State_Selected;
+	const bool hovered = (option.state & QStyle::State_MouseOver) && !option.widget->property("moving").toBool();
+
+	painter->save();
+	painter->setRenderHint(QPainter::Antialiasing);
+	painter->setPen(QPen(selected ? c.accent : c.border, selected ? 1.5 : 1));
+	painter->setBrush(hovered || selected ? c.raised : c.surface);
+	painter->drawRoundedRect(card, 10, 10);
+
+	QColor dot = c.faint;
+	switch (state) {
+	case Connecting: dot = c.warning; break;
+	case Connected: dot = c.ok; break;
+	case Failed: dot = c.danger; break;
+	case Agent: dot = c.agent; break;
+	default: break;
+	}
+
+	// On top the screen of an open device, or the mark of its kind.
+	const QRectF frame(card.left() + 10, card.top() + 10, card.width() - 20, (card.width() - 20) * 9 / 16);
+	QPainterPath round;
+	round.addRoundedRect(frame, 6, 6);
+	painter->setPen(Qt::NoPen);
+	painter->setBrush(c.window);
+	painter->drawPath(round);
+	if (const QImage thumb = index.data(ThumbRole).value<QImage>(); !thumb.isNull()) {
+		const QSizeF fitted = QSizeF(thumb.size()).scaled(frame.size(), Qt::KeepAspectRatio);
+		painter->save();
+		painter->setClipPath(round);
+		painter->setRenderHint(QPainter::SmoothPixmapTransform);
+		painter->drawImage(QRectF(frame.center().x() - fitted.width() / 2, frame.center().y() - fitted.height() / 2, fitted.width(), fitted.height()), thumb);
+		painter->restore();
+	} else {
+		paintKind(painter, QRectF(frame.center().x() - 22, frame.center().y() - 22, 44, 44), index.data(TypeRole).toString(), c);
+	}
+	painter->setPen(QPen(c.border, 1));
+	painter->setBrush(Qt::NoBrush);
+	painter->drawPath(round);
+
+	// Below: the state as a dot, the name, the address and kind, and the three dots of the menu.
+	const QRectF menu = QRectF(menuRect(option.rect, true));
+	painter->setPen(Qt::NoPen);
+	painter->setBrush(hovered || selected ? c.secondary : c.faint);
+	for (int step = -1; step <= 1; ++step)
+		painter->drawEllipse(QPointF(menu.center().x(), menu.center().y() + step * 6.0), 1.7, 1.7);
+
+	const QRectF text(frame.left() + 2, frame.bottom() + 8, menu.left() - frame.left() - 4, card.bottom() - frame.bottom() - 16);
+	QFont nameFont = option.font;
+	nameFont.setWeight(QFont::DemiBold);
+	QFont small = option.font;
+	small.setPointSizeF(option.font.pointSizeF() - 0.5);
+	painter->setBrush(dot);
+	painter->drawEllipse(QPointF(text.left() + 4, text.top() + text.height() / 4), 4, 4);
+	painter->setFont(nameFont);
+	painter->setPen(c.text);
+	painter->drawText(QRectF(text.left() + 14, text.top(), text.width() - 14, text.height() / 2), Qt::AlignLeft | Qt::AlignVCenter,
+		painter->fontMetrics().elidedText(index.data(NameRole).toString(), Qt::ElideRight, int(text.width() - 14)));
+	const QString stateText = index.data(StateTextRole).toString();
+	painter->setFont(small);
+	painter->setPen(stateText.isEmpty() || state == Idle ? c.secondary : dot);
+	painter->drawText(QRectF(text.left(), text.center().y(), text.width(), text.height() / 2), Qt::AlignLeft | Qt::AlignVCenter,
+		painter->fontMetrics().elidedText(stateText.isEmpty() ? index.data(DetailRole).toString() : stateText, Qt::ElideRight, int(text.width())));
+	painter->restore();
+}
+
 QSize DeviceDelegate::sizeHint(const QStyleOptionViewItem &option, const QModelIndex &index) const
 {
-	const int row = index.data(StateRole).toInt() == Hint ? 120 : 66;
-	return QSize(option.rect.width(), row);
+	const bool hint = index.data(StateRole).toInt() == Hint;
+	if (option.widget && option.widget->property("grid").toBool()) {
+		const auto *view = qobject_cast<const QAbstractItemView *>(option.widget);
+		return hint && view ? QSize(view->viewport()->width() - 12, 120) : tileSize();
+	}
+	return QSize(option.rect.width(), hint ? 120 : 66);
 }

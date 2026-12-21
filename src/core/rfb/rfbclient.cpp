@@ -183,6 +183,12 @@ void RfbClient::chooseSecurity(const QByteArray &types)
 		} else {
 			m_state = State::SecurityResult;
 		}
+	} else if (!m_version33 && types.contains(char(30))) {
+		// A Mac's Screen Sharing: only the login of one of its accounts. With the name known,
+		// the password is all that is missing, and a front end can ask for it.
+		m_loginRefused = !m_user.isEmpty();
+		fail(m_user.isEmpty() ? tr("This is a Mac: it wants the name of one of its accounts as the user, and that account's password. Enter them in the device's settings")
+		                      : tr("This is a Mac: it wants the password of its account %1").arg(m_user));
 	} else {
 		fail(tr("The server offers no way to log in that kvmux knows"));
 	}
