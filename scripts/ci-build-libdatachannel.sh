@@ -17,7 +17,7 @@
 set -euo pipefail
 prefix=${1:?usage: ci-build-libdatachannel.sh PREFIX}
 version=0.25.0
-commit=7652c88145fa41d23f41acbc8d0ae8916256e34a
+commit=af4d275e6a61ba3da7ed83dec8d2edb63f51a2bc
 
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
