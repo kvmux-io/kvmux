@@ -4,6 +4,7 @@
 #include "core/keymap.h"
 #include "core/rfb/applelogin.h"
 
+#include <QLoggingCategory>
 #include <QtEndian>
 
 #include <cstring>
@@ -14,6 +15,8 @@ extern "C" {
 #include <libavutil/des.h>
 #include <libavutil/mem.h>
 }
+
+Q_LOGGING_CATEGORY(lcRfb, "kvmux.rfb", QtWarningMsg)
 
 namespace kvmux {
 
@@ -88,6 +91,15 @@ RfbClient::RfbClient(QObject *parent) : QObject(parent)
 	// A machine's keyboard takes only so many keys at once: typed text goes out at a steady pace.
 	m_typeTimer.setInterval(8);
 	connect(&m_typeTimer, &QTimer::timeout, this, &RfbClient::typeNext);
+	// A server often sends one change as two updates a few milliseconds apart, the second
+	// with the edges the first left out. Showing them as one picture keeps a moving window whole.
+	m_frameTimer.setSingleShot(true);
+	m_frameTimer.setTimerType(Qt::PreciseTimer);
+	m_frameTimer.setInterval(4);
+	connect(&m_frameTimer, &QTimer::timeout, this, [this] {
+		if (!m_image.isNull())
+			emit frame(m_image);
+	});
 }
 
 void RfbClient::start(const QString &password, const QString &user, bool allowTls)
@@ -99,6 +111,7 @@ void RfbClient::start(const QString &password, const QString &user, bool allowTl
 	m_buffer.clear();
 	m_position = 0;
 	m_image = {};
+	m_frameTimer.stop();
 	m_scancodes = false;
 	m_version33 = false;
 	m_fullUpdateNext = false;
@@ -114,8 +127,12 @@ void RfbClient::receive(const QByteArray &bytes)
 	if (m_state == State::Idle || m_state == State::Failed)
 		return;
 	m_buffer.append(bytes);
+	m_updateBytes += bytes.size();
+	QElapsedTimer spent;
+	spent.start();
 	while (m_state != State::Failed && step()) {
 	}
+	m_decodeNanos += spent.nsecsElapsed();
 	if (m_position > 0) {
 		m_buffer.remove(0, m_position);
 		m_position = 0;
@@ -169,7 +186,12 @@ void RfbClient::chooseSecurity(const QByteArray &types)
 		m_state = State::AppleNumbers;
 		return;
 	}
-	if (vnc && (!m_password.isEmpty() || !none)) {
+	if (vnc && !none && m_password.isEmpty() && !m_version33) {
+		// A password is wanted and there is none: say so, without a try that the server would
+		// count as a failed login. A front end asks for it and connects again.
+		m_loginRefused = true;
+		fail(tr("This server asks for a password"));
+	} else if (vnc && (!m_password.isEmpty() || !none)) {
 		if (!m_version33)
 			write(QByteArray(1, char(2)));
 		m_state = State::Challenge;
@@ -438,6 +460,10 @@ bool RfbClient::step()
 				return false;
 			m_rectsLeft = be16(at(2));
 			m_position += 4;
+			// Ask for the next update now, not when this one has arrived and is drawn: the
+			// server can work on it meanwhile, which is worth a third of the pictures a second
+			// with a server that sends one update for each request.
+			requestUpdate(true);
 			if (m_rectsLeft == 0)
 				updateDone();
 			else
@@ -487,6 +513,11 @@ bool RfbClient::step()
 		m_position += 12;
 		m_row = 0;
 		m_tileX = m_tileY = 0;
+		if (m_encoding >= 0) {
+			m_updateArea += qint64(m_w) * m_h;
+			if (!m_updateEncodings.contains(m_encoding))
+				m_updateEncodings.append(m_encoding);
+		}
 
 		switch (m_encoding) {
 		case EncodingDesktopSize: {
@@ -836,9 +867,16 @@ void RfbClient::updateDone()
 	m_state = State::Message;
 	const bool full = m_fullUpdateNext;
 	m_fullUpdateNext = false;
-	if (!full)
-		emit frame(m_image);
-	requestUpdate(!full);
+	qCDebug(lcRfb) << "update after" << (m_updateClock.isValid() ? m_updateClock.elapsed() : 0) << "ms," << m_updateBytes << "bytes,"
+		<< m_updateArea << "pixels, encodings" << m_updateEncodings << "decoded in" << m_decodeNanos / 1000000.0 << "ms, buffered" << available();
+	m_updateClock.start();
+	m_updateBytes = m_updateArea = m_decodeNanos = 0;
+	m_updateEncodings.clear();
+	if (!full) {
+		if (!m_frameTimer.isActive())
+			m_frameTimer.start();
+	} else
+		requestUpdate(false); // a new screen size: all of it, beside the request already sent
 }
 
 void RfbClient::requestUpdate(bool incremental)

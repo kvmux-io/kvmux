@@ -4,6 +4,8 @@
 #include "core/types.h"
 
 #include <QByteArray>
+#include <QElapsedTimer>
+#include <QList>
 #include <QImage>
 #include <QObject>
 #include <QPoint>
@@ -107,6 +109,10 @@ private:
 	bool m_version33 = false;
 	bool m_scancodes = false; // the server takes QEMU's extended key events
 	QImage m_image;
+	// For the log of each update (kvmux.rfb): what it carried and how long it took.
+	QElapsedTimer m_updateClock;
+	qint64 m_updateBytes = 0, m_updateArea = 0, m_decodeNanos = 0;
+	QList<qint32> m_updateEncodings;
 	bool m_fullUpdateNext = false;
 	qsizetype m_skip = 0;
 
@@ -131,6 +137,7 @@ private:
 	};
 	QQueue<KeyStep> m_typing;
 	QTimer m_typeTimer;
+	QTimer m_frameTimer;
 };
 
 } // namespace kvmux

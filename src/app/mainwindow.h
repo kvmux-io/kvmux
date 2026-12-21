@@ -41,6 +41,8 @@ private:
 	void closePages();
 	void saveOrder();
 	bool eventFilter(QObject *watched, QEvent *event) override;
+	void closeEvent(QCloseEvent *event) override;
+	void saveGeometryNow();
 	void removeDevice();
 	void connectDevice();
 	// Into the system's password store, saying so while that takes long and when it fails.

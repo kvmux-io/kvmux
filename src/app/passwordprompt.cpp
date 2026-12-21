@@ -95,14 +95,14 @@ FailurePanel::FailurePanel(QWidget *parent) : QFrame(parent)
 	hide();
 }
 
-void FailurePanel::showFailure(const QString &message, bool loginRefused, const QString &user)
+void FailurePanel::showFailure(const QString &message, bool loginRefused, const QString &user, bool passwordMissing)
 {
 	m_login = loginRefused;
-	m_title->setText(loginRefused ? tr("The login was refused") : tr("Could not connect"));
-	m_message->setText(loginRefused
-		? (user.isEmpty() ? tr("%1. Enter the password to try again.").arg(message)
-		                  : tr("%1. Enter the password of %2 to try again.").arg(message, user))
-		: message);
+	m_title->setText(!loginRefused ? tr("Could not connect") : passwordMissing ? tr("Password") : tr("The login was refused"));
+	m_message->setText(!loginRefused ? message
+		: passwordMissing ? tr("%1. Enter it to connect.").arg(message)
+		: user.isEmpty() ? tr("%1. Enter the password to try again.").arg(message)
+		                 : tr("%1. Enter the password of %2 to try again.").arg(message, user));
 	m_password->clear();
 	m_password->setVisible(loginRefused);
 	m_remember->setVisible(loginRefused);

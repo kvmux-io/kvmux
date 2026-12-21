@@ -23,7 +23,8 @@ public:
 	explicit FailurePanel(QWidget *parent);
 
 	// loginRefused: ask for a password too. user: whose, for the label.
-	void showFailure(const QString &message, bool loginRefused, const QString &user);
+	// passwordMissing: none was given at all, so this is a question, not a refusal.
+	void showFailure(const QString &message, bool loginRefused, const QString &user, bool passwordMissing = false);
 	void place(); // in the middle of its parent
 
 signals:

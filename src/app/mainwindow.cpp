@@ -52,7 +52,11 @@ using namespace kvmux;
 MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent)
 {
 	setWindowTitle(QStringLiteral("kvmux"));
+	setMinimumSize(600, 460);
 	resize(700, 600);
+	// Where it was and how large, from the last run. Qt puts it back on a screen that is there.
+	restoreGeometry(QSettings().value(QStringLiteral("window/geometry")).toByteArray());
+	connect(qApp, &QCoreApplication::aboutToQuit, this, &MainWindow::saveGeometryNow);
 
 	auto *page = new QWidget(this);
 	auto *layout = new QVBoxLayout(page);
@@ -118,6 +122,7 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent)
 	m_list->setItemDelegate(new DeviceDelegate(m_list));
 	m_list->setMouseTracking(true); // for the cards' hover
 	m_list->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
+	m_list->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff); // rows are as wide as the list
 	m_list->setContextMenuPolicy(Qt::CustomContextMenu);
 	connect(m_list, &QListWidget::customContextMenuRequested, this, &MainWindow::showDeviceMenu);
 	// Dragging a row puts the device elsewhere in the list.
@@ -436,6 +441,17 @@ void MainWindow::showViewButton()
 	m_view->setToolTip(m_view->accessibleName());
 }
 
+void MainWindow::saveGeometryNow()
+{
+	QSettings().setValue(QStringLiteral("window/geometry"), saveGeometry());
+}
+
+void MainWindow::closeEvent(QCloseEvent *event)
+{
+	saveGeometryNow();
+	QMainWindow::closeEvent(event);
+}
+
 // After a row was dragged: the list's order becomes the saved one.
 void MainWindow::saveOrder()
 {
@@ -732,9 +748,9 @@ void MainWindow::buildToolsMenu()
 void MainWindow::buildHelpMenu()
 {
 	QMenu *help = menuBar()->addMenu(tr("Help"));
-	QAction *about = help->addAction(tr("About kvmux"), this, &MainWindow::openAboutPage);
+	QAction *about = help->addAction(tr("About"), this, &MainWindow::openAboutPage);
 	about->setObjectName(QStringLiteral("helpAbout"));
-	about->setMenuRole(QAction::AboutRole); // on a Mac it belongs in the program's own menu
+	about->setMenuRole(QAction::AboutRole); // a Mac shows it in the program's own menu, as "About kvmux"
 	QAction *website = help->addAction(tr("Website"), this, [] { QDesktopServices::openUrl(QUrl(Brand::website())); });
 	website->setObjectName(QStringLiteral("helpWebsite"));
 	website->setMenuRole(QAction::NoRole);

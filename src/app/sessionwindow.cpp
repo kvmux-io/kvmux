@@ -684,7 +684,7 @@ void SessionWindow::updateFailure()
 	m_view->releaseAllKeys();
 	if (m_askingAboutCertificate)
 		return; // the question is the next step; the panel comes if the answer is no
-	m_failure->showFailure(m_device->stateMessage(), m_device->loginRefused(), m_device->config().user);
+	m_failure->showFailure(m_device->stateMessage(), m_device->loginRefused(), m_device->config().user, m_device->config().password.isEmpty());
 }
 
 void SessionWindow::askAboutCertificate(const QByteArray &sha256, const QString &details)
@@ -731,7 +731,10 @@ void SessionWindow::updateStatus()
 	case Device::State::Connected: text = tr("Connected"); break;
 	case Device::State::Failed: text = tr("Failed"); break;
 	}
-	if (!m_device->stateMessage().isEmpty() && m_device->stateMessage() != text)
+	// Not a failure yet: the device was saved without a password, and the question is on screen.
+	if (m_device->state() == Device::State::Failed && m_device->loginRefused() && m_device->config().password.isEmpty())
+		text = m_device->stateMessage();
+	else if (!m_device->stateMessage().isEmpty() && m_device->stateMessage() != text)
 		text += QStringLiteral(": ") + m_device->stateMessage();
 
 	if (m_session->agentAttached())
