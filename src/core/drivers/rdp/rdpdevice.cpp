@@ -230,6 +230,9 @@ QList<ClipFile> filesFromList(const QByteArray &list, bool *ok)
 
 // At most this often a picture goes to the device's thread, in milliseconds.
 constexpr int kFrameInterval = 15;
+// A screen size the server did not follow is asked for again after this long, this often.
+constexpr int kSizeWait = 1500;
+constexpr int kSizeTries = 4;
 
 struct RdpContext {
 	rdpClientContext common; // must be first: FreeRDP allocates and uses it
@@ -295,8 +298,8 @@ struct RdpLink : std::enable_shared_from_this<RdpLink> {
 
 	// The thread's own.
 	bool certificateRefused = false;
-	// FreeRDP runs its dynamic channels (the graphics, the display's size, the sound) on a
-	// thread of its own, so what their callbacks touch is shared with this link's thread.
+	// The channels run on this link's thread too (see configure()). What the device's thread
+	// also reads stays atomic.
 	std::atomic<bool> painted{false}; // the server drew something: before that, the buffer is empty
 	std::atomic<bool> dirty{false};
 	QElapsedTimer sinceFrame;
@@ -325,6 +328,11 @@ struct RdpLink : std::enable_shared_from_this<RdpLink> {
 	CliprdrClientContext *clipboard = nullptr;             // once the server is ready for it
 	std::atomic<DispClientContext *> display{nullptr};     // once the server said it takes new sizes
 	int sentScale = 100;
+	// A size that was asked for and has not come yet. A server that is still signing the
+	// user in takes the request and does nothing, so it is asked again, a few times.
+	bool sizeAwaited = false;
+	int sizeTries = 0;
+	QElapsedTimer sinceSizeSent;
 	QSize configuredSize;                                  // the device's own setting
 	void sendScreenSize();
 
@@ -874,19 +882,24 @@ void RdpLink::sendScreenSize()
 		return;
 	// What the protocol allows: 200 to 8192, an even width, and a scale of 100 to 500.
 	const int width = qBound(200, size.width(), 8192) & ~1, height = qBound(200, size.height(), 8192);
-	rdp_update_lock(live->update); // the graphics channel's thread resizes the buffer
+	rdp_update_lock(live->update); // as FreeRDP does where it resizes the buffer
 	const bool same = width == live->gdi->width && height == live->gdi->height && scale == sentScale;
 	rdp_update_unlock(live->update);
-	if (same)
+	if (same) {
+		sizeAwaited = false;
 		return;
+	}
 	DISPLAY_CONTROL_MONITOR_LAYOUT layout = {};
 	layout.Flags = DISPLAY_CONTROL_MONITOR_PRIMARY;
 	layout.Width = UINT32(width);
 	layout.Height = UINT32(height);
 	layout.DesktopScaleFactor = UINT32(qBound(100, scale, 500));
 	layout.DeviceScaleFactor = 100;
-	if (display->SendMonitorLayout(display, 1, &layout) == CHANNEL_RC_OK)
+	if (display->SendMonitorLayout(display, 1, &layout) == CHANNEL_RC_OK) {
 		sentScale = scale;
+		sizeAwaited = true;
+		sinceSizeSent.start();
+	}
 }
 
 // Tells the server what this computer's clipboard has for it: text, a picture, files, or nothing.
@@ -1025,6 +1038,11 @@ bool RdpLink::configure(rdpSettings *settings)
 	ok = ok && freerdp_settings_set_uint32(settings, FreeRDP_ColorDepth, 32);
 	ok = ok && freerdp_settings_set_bool(settings, FreeRDP_SoftwareGdi, TRUE);
 	ok = ok && freerdp_settings_set_bool(settings, FreeRDP_SupportGraphicsPipeline, TRUE);
+	// FreeRDP would run each channel on a thread of its own. Here they all run on this link's
+	// thread, where their data arrives, so the clipboard's, the sound's and the display's callbacks
+	// need no locks among themselves.
+	ok = ok && freerdp_settings_set_bool(settings, FreeRDP_SynchronousStaticChannels, TRUE);
+	ok = ok && freerdp_settings_set_bool(settings, FreeRDP_SynchronousDynamicChannels, TRUE);
 	const QString sharing = config.extra.value(QStringLiteral("clipboard")).toString().trimmed().toLower();
 	clipboardSends = sharing.isEmpty() || sharing == QLatin1String("send") || sharing == QLatin1String("both");
 	clipboardReceives = sharing == QLatin1String("receive") || sharing == QLatin1String("both");
@@ -1117,8 +1135,9 @@ void RdpLink::sendFrame(rdpContext *context)
 	if (framePending.load())
 		return;
 	// A copy: FreeRDP goes on drawing into its buffer. It draws, and on a new screen size
-	// frees and replaces the buffer, on the graphics channel's thread, under this lock;
-	// without it the copy can read memory that is gone.
+	// frees and replaces the buffer, under this lock. With the channels on this thread nothing
+	// else holds it now; a channel left on a thread of its own would, and without the lock
+	// the copy could then read memory that is gone.
 	rdp_update_lock(context->update);
 	const rdpGdi *gdi = context->gdi;
 	QImage picture;
@@ -1190,6 +1209,8 @@ void RdpLink::run()
 			DWORD wait = INFINITE;
 			if (dirty && videoWanted)
 				wait = DWORD(qMax<qint64>(1, kFrameInterval - sinceFrame.elapsed()));
+			if (sizeAwaited && sizeTries < kSizeTries)
+				wait = qMin(wait, DWORD(qMax<qint64>(1, kSizeWait - sinceSizeSent.elapsed())));
 			if (WaitForMultipleObjects(count + 1, handles, FALSE, wait) == WAIT_FAILED)
 				break;
 			ResetEvent(wake);
@@ -1200,8 +1221,13 @@ void RdpLink::run()
 			applyInputs(made);
 			if (clipboardChanged.exchange(false))
 				offerClipboard();
-			if (screenSizeChanged.exchange(false))
+			if (screenSizeChanged.exchange(false)) {
+				sizeTries = 0;
 				sendScreenSize();
+			} else if (sizeAwaited && sizeTries < kSizeTries && sinceSizeSent.elapsed() >= kSizeWait) {
+				++sizeTries;
+				sendScreenSize(); // finds the size there by now, or asks again
+			}
 			if (!freerdp_check_event_handles(made))
 				break;
 			if (dirty && videoWanted && sinceFrame.elapsed() >= kFrameInterval)

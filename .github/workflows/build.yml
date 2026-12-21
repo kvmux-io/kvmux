@@ -1,7 +1,8 @@
 # Builds kvmux on Linux, Windows and macOS and keeps each result as an artifact.
 #
-# A push to main builds Linux only: it is the cheapest check that the tree still builds. All
-# three run for a tag that starts with "v", and when the workflow is started by hand.
+# A push to main builds Linux x64 only: it is the cheapest check that the tree still builds.
+# All of them (Linux x64 and ARM64, Windows x64 and ARM64, macOS) run for a tag that starts
+# with "v", and when the workflow is started by hand.
 #
 # Every build ships the same libraries of its own making, so that none depends on what a
 # system or a package manager happens to offer: a small LGPL FFmpeg with only what kvmux
@@ -40,10 +41,16 @@ env:
   QT_MODULES: qtwebsockets qtmultimedia
 
 jobs:
-  # Built on the oldest Ubuntu the build machines offer: the AppImage runs on systems as new as
-  # the one it was built on, or newer.
+  # Once for x64 and once for ARM64, each built on a machine of its own kind, and on the oldest
+  # Ubuntu that the build machines and Qt's kit for that processor allow: the AppImage runs on
+  # systems as new as the one it was built on, or newer.
   linux:
-    runs-on: ubuntu-22.04
+    strategy:
+      fail-fast: false
+      matrix:
+        # A push to main builds x64 only.
+        arch: ${{ fromJSON((github.event_name != 'push' || startsWith(github.ref, 'refs/tags/')) && '["x86_64", "aarch64"]' || '["x86_64"]') }}
+    runs-on: ${{ matrix.arch == 'aarch64' && 'ubuntu-24.04-arm' || 'ubuntu-22.04' }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -54,12 +61,15 @@ jobs:
           sudo apt-get install -y ninja-build pkg-config nasm libva-dev libdrm-dev \
             libsecret-1-dev libxkbcommon-dev libgl1-mesa-dev zlib1g-dev patchelf libpulse0 \
             libxcb-cursor0 libxkbcommon-x11-0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-render-util0 \
-            libxcb-shape0 libxcb-xkb1 libxcb-xinerama0 libwayland-cursor0 libwayland-egl1
+            libxcb-shape0 libxcb-xkb1 libxcb-xinerama0 libwayland-cursor0 libwayland-egl1 \
+            libsm6 libice6 libxcb-util1 libxcb-render0 libxcb-randr0 libxcb-shm0 libxcb-sync1 \
+            libxcb-xfixes0 libxcb-glx0 libx11-xcb1 libxrender1 libxext6 libfontconfig1 libdbus-1-3 \
+            libegl1 libopengl0 libasound2-dev
       - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         id: deps
         with:
           path: ~/deps
-          key: deps-linux-${{ runner.os }}22-${{ runner.arch }}-${{ hashFiles('scripts/ci-build-ffmpeg.sh', 'scripts/ci-build-freerdp.sh', 'scripts/ci-build-libdatachannel.sh') }}
+          key: deps-linux-${{ matrix.arch == 'aarch64' && '24' || '22' }}-${{ runner.arch }}-${{ hashFiles('scripts/ci-build-ffmpeg.sh', 'scripts/ci-build-freerdp.sh', 'scripts/ci-build-libdatachannel.sh') }}
       - name: FFmpeg, FreeRDP and libdatachannel
         if: steps.deps.outputs.cache-hit != 'true'
         run: |
@@ -78,7 +88,7 @@ jobs:
           cmake --preset unix -DKVMUX_RDP=ON -DKVMUX_WEBRTC=ON -DCMAKE_BUILD_RPATH="$HOME/deps/lib"
           cmake --build --preset unix
       - name: Run it once
-        run: ./build/unix/bin/kvmux-cli devices
+        run: LD_LIBRARY_PATH="$HOME/deps/lib" ./build/unix/bin/kvmux-cli devices
       # One file that runs on its own: kvmux as it installs, with Qt, FFmpeg, FreeRDP and the
       # other libraries it needs inside (scripts/ci-make-appimage.sh says which are left out).
       - name: AppImage
@@ -86,16 +96,16 @@ jobs:
           cmake --install build/unix --prefix stage --strip
           mkdir -p stage/lib
           cp -a "$HOME"/deps/lib/lib{avcodec,avformat,avutil,swscale,swresample,winpr3,freerdp3,freerdp-client3,ssl,crypto,datachannel}.so.* stage/lib/
-          scripts/ci-make-appimage.sh stage "$QT_ROOT_DIR" "$PWD/kvmux-x86_64.AppImage"
+          scripts/ci-make-appimage.sh stage "$QT_ROOT_DIR" "$PWD/kvmux-${{ matrix.arch }}.AppImage"
           # It must run with nothing but itself: no Qt, no built libraries, no search paths.
           mv "$HOME/deps" "$HOME/deps.aside"
-          env -i HOME="$HOME" PATH=/usr/bin:/bin ./kvmux-x86_64.AppImage --appimage-extract-and-run cli devices
-          env -i HOME="$HOME" PATH=/usr/bin:/bin QT_QPA_PLATFORM=offscreen ./kvmux-x86_64.AppImage --appimage-extract-and-run --version
+          env -i HOME="$HOME" PATH=/usr/bin:/bin ./kvmux-${{ matrix.arch }}.AppImage --appimage-extract-and-run cli devices
+          env -i HOME="$HOME" PATH=/usr/bin:/bin QT_QPA_PLATFORM=offscreen ./kvmux-${{ matrix.arch }}.AppImage --appimage-extract-and-run --version
           mv "$HOME/deps.aside" "$HOME/deps"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: kvmux-linux-x64
-          path: kvmux-x86_64.AppImage
+          name: kvmux-linux-${{ matrix.arch == 'aarch64' && 'arm64' || 'x64' }}
+          path: kvmux-${{ matrix.arch }}.AppImage
 
   # Windows, once for x64 and once for ARM64, each built on a machine of its own kind.
   windows:

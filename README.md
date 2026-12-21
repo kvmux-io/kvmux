@@ -83,8 +83,8 @@ On Linux, `cmake --install build/unix --prefix <folder>` adds the desktop entry 
 
 ### The builds that ship
 
-The automatic builds (`.github/workflows/build.yml`) make Linux x64, Windows x64, Windows ARM64
-and macOS (Apple Silicon, macOS 14 or later), each with the same three libraries of its own
+The automatic builds (`.github/workflows/build.yml`) make Linux x64, Linux ARM64, Windows x64,
+Windows ARM64 and macOS (Apple Silicon, macOS 14 or later), each with the same three libraries of its own
 making, so that none depends on what a system or a package manager offers:
 
 - a small LGPL FFmpeg (`scripts/ci-build-ffmpeg.sh`) that decodes only H.264, H.265, MJPEG and
@@ -99,8 +99,10 @@ The scripts run on a developer's machine too: each takes the folder to install i
 then named in `PKG_CONFIG_PATH` (its `lib/pkgconfig`) and in `KVMUX_FREERDP_DIR`.
 
 The Linux build is an AppImage (`scripts/ci-make-appimage.sh`): one file with Qt and the
-libraries inside, built on Ubuntu 22.04, for systems with glibc 2.35 or later. Make it
-executable and run it; with `cli` as the first argument it is `kvmux-cli`:
+libraries inside. The x64 one (`kvmux-x86_64.AppImage`) is built on Ubuntu 22.04, for systems
+with glibc 2.35 or later; the ARM64 one (`kvmux-aarch64.AppImage`) on Ubuntu 24.04, for glibc
+2.39 or later, such as Raspberry Pi OS 13. Make it executable and run it; with `cli` as the
+first argument it is `kvmux-cli`:
 
 ```
 chmod +x kvmux-x86_64.AppImage
@@ -146,7 +148,7 @@ captures it; pressing and releasing Ctrl+Alt alone frees it, and so does leaving
 Without relative mouse the pointer is never captured, in a window or in full screen. The kind
 of mouse is a setting of the KVM for all its users; kvmux sets it back when the session ends.
 
-**Sound** (View > Sound, on at first, remembered for each device): the machine's sound plays
+**Sound** (View > Sound, off at first, remembered for each device): the machine's sound plays
 on this computer's default output. Remote Desktop has it always; the device's Sound setting
 can leave it at the remote machine instead. A GL.iNet KVM has it when the machine sends sound
 through HDMI: choose the KVM as the sound output there. It comes over a second connection

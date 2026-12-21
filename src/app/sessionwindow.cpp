@@ -384,13 +384,14 @@ void SessionWindow::buildMenus()
 	}
 
 	if (m_device->capabilities().testFlag(Capability::Audio)) {
-		// The machine's sound, on this computer's speakers. Remembered for each device.
+		// The machine's sound, on this computer's speakers: off until asked for, and remembered
+		// for each device.
 		const QString key = QStringLiteral("sound/%1").arg(m_device->config().id);
 		m_audio = new AudioPlayer(m_device, this);
 		QAction *sound = view->addAction(tr("Sound"));
 		sound->setObjectName(QStringLiteral("sound"));
 		sound->setCheckable(true);
-		sound->setChecked(settings.value(key, true).toBool());
+		sound->setChecked(settings.value(key, false).toBool());
 		m_audio->setOn(sound->isChecked());
 		connect(sound, &QAction::toggled, this, [this, key](bool on) {
 			QSettings().setValue(key, on);

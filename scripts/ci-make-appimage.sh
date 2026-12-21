@@ -15,7 +15,8 @@
 # used only where the system has none: the system's video drivers need the system's own.
 # The result runs on systems as new as the one it was built on, or newer.
 #
-# In the AppImage, "cli" as the first argument runs kvmux-cli with the rest:
+# The AppImage is for the processor it is made on, x86_64 or aarch64. In it, "cli" as the first
+# argument runs kvmux-cli with the rest:
 #   kvmux-x86_64.AppImage cli devices
 set -euo pipefail
 stage=$(realpath "${1:?usage: ci-make-appimage.sh STAGE QT_DIR OUT.AppImage}")
@@ -25,10 +26,23 @@ source=$(cd "$(dirname "$0")/.." && pwd)
 
 # The tool that packs the folder, the small program put in front of it, and the list of
 # libraries to leave to the system: each a fixed version, checked by its hash.
-tool_url=https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage
-tool_sha256=ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0
-runtime_url=https://github.com/AppImage/type2-runtime/releases/download/20251108/runtime-x86_64
-runtime_sha256=2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d
+# Both are for the processor this runs on: the AppImage is for that processor too.
+arch=$(uname -m)
+case "$arch" in
+x86_64)
+	tool_sha256=ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0
+	runtime_sha256=2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d
+	;;
+aarch64)
+	tool_sha256=f0837e7448a0c1e4e650a93bb3e85802546e60654ef287576f46c71c126a9158
+	runtime_sha256=00cbdfcf917cc6c0ff6d3347d59e0ca1f7f45a6df1a428a0d6d8a78664d87444
+	;;
+*)
+	echo "ci-make-appimage.sh: no rules for $arch"; exit 1
+	;;
+esac
+tool_url=https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-$arch.AppImage
+runtime_url=https://github.com/AppImage/type2-runtime/releases/download/20251108/runtime-$arch
 exclude_url=https://raw.githubusercontent.com/AppImageCommunity/pkg2appimage/15a64c20dc23a0154622ba25829364323903b6b5/excludelist
 exclude_sha256=50db0f894f34b169c47a5cbc0c17dbab61e9edebca5bc8269a1e6ac1bf4bdad9
 
@@ -114,6 +128,6 @@ cp "$app/usr/share/icons/hicolor/256x256/apps/kvmux.png" "$app/kvmux.png"
 ln -s kvmux.png "$app/.DirIcon"
 
 mkdir -p "$(dirname "$out")"
-ARCH=x86_64 "$work/appimagetool" --appimage-extract-and-run --no-appstream --runtime-file "$work/runtime" "$app" "$out"
+ARCH=$arch "$work/appimagetool" --appimage-extract-and-run --no-appstream --runtime-file "$work/runtime" "$app" "$out"
 ls -l "$out"
 du -sh "$app/usr/lib" "$app/usr/plugins"
