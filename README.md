@@ -173,8 +173,9 @@ large as the window") gives the remote desktop the size of the window's picture,
 changing, and its scaling from this display's. While a recording runs the size stays as it
 is, so that the recording stays one file; it follows when the recording stops.
 
-**Stream Settings** (Session menu, GL.iNet KVMs): the bit rate of the KVM's video, how many
-pictures a second it sends and how often a whole picture. These are settings of the KVM, for
+**Stream Settings** (Session menu, GL.iNet KVMs): the bit rate of the KVM's video and how often
+it sends a whole picture. They open in the pane at the side of the picture, as virtual media,
+recording and the device's actions do (View > Side Panel; Esc closes it). These are settings of the KVM, for
 everyone who watches it, and they stay. A recording of a KVM is the KVM's own video, so its
 quality is set here: a higher bit rate for a cleaner recording. `kvmux-cli stream` shows and
 sets the same.
@@ -197,8 +198,8 @@ stays playable when the program or the computer stops in the middle, an MP4 does
 - The sound is recorded with the pictures where the device has it (AAC; unpacked in a Lossless
   recording), whether or not it plays here. Session > Record Sound turns that off.
 
-In full screen, rest the pointer on the top edge for a bar with the Keys menu and Exit Full
-Screen.
+In full screen, rest the pointer on the top edge for a bar with every menu of the window, the
+side panel and Exit Full Screen.
 
 `kvmux-cli` does the same without windows, on the same saved devices:
 
@@ -240,14 +241,15 @@ kvmux-cli action "Power Cycle" --device desk
 ```
 
 A Comet can play a USB drive for the machine behind it (virtual media), in the two ways its
-own web page has: an image file from its store as a CD, or the whole store as a flash drive
-that the machine reads and writes. kvmux offers what the model has (the Comet Q has the flash
-drive only). In a session window: **Session > Virtual Media...**. From the command line:
+own web page has: an image file from its store (an `.iso` as a CD, any other image as a flash
+drive that cannot be written to), or the whole store as a flash drive that the machine reads
+and writes. kvmux offers what the model has (the Comet Q has the flash
+drive only). In a session window: **Session > Virtual Media**. From the command line:
 
 ```
 kvmux-cli media --device desk                         what the machine sees, and the files in the store
 kvmux-cli media upload boot.iso --device desk --timeout 600
-kvmux-cli media insert boot.iso --device desk         the machine gets the image as a CD
+kvmux-cli media insert boot.iso --device desk         the machine gets the image (an .iso as a CD)
 kvmux-cli media share --device desk                   the machine gets the whole store as a flash drive
 kvmux-cli media eject --device desk
 kvmux-cli media remove boot.iso --device desk
@@ -296,7 +298,7 @@ The token is in `mcp.json` beside `devices.json`. Whoever has it can use your de
 | `list_actions`, `run_action` | The device's actions that you opened to agents |
 | `media_status`, `media_mount_image`, `media_share_files`, `media_disconnect` | A Comet's virtual drive: an image as a CD, or the file store as a USB flash drive |
 | `record_start`, `record_stop`, `record_status` | A recording of the screen, with its sound, into this computer's video folder. The agent ends only a recording it started; one it leaves running ends when it disconnects |
-| `stream_settings`, `set_stream_setting` | A KVM's bit rate, pictures a second and key frame distance |
+| `stream_settings`, `set_stream_setting` | A KVM's bit rate and key frame distance |
 
 ## Adding a driver
 

@@ -1,57 +1,55 @@
 // SPDX-License-Identifier: Apache-2.0
-#include "streamdialog.h"
+#include "streampanel.h"
 
 #include "core/device.h"
 
-#include <QDialogButtonBox>
 #include <QFormLayout>
 #include <QLabel>
-#include <QPushButton>
 #include <QSpinBox>
 #include <QTimer>
 #include <QVBoxLayout>
 
 using namespace kvmux;
 
-StreamDialog::StreamDialog(Device *device, QWidget *parent) : QDialog(parent), m_device(device)
+StreamPanel::StreamPanel(Device *device, QWidget *parent) : QWidget(parent), m_device(device)
 {
-	setWindowTitle(tr("Stream Settings: %1").arg(device->config().name));
 	auto *layout = new QVBoxLayout(this);
-	auto *note = new QLabel(tr("These are settings of the device itself: they hold for everyone who watches it, and they stay."));
+	layout->setContentsMargins(14, 12, 14, 12);
+	layout->setSpacing(12);
+	auto *note = new QLabel(tr("These are settings of the device itself: they hold for everyone who watches it, and they stay."), this);
+	note->setObjectName(QStringLiteral("hint"));
 	note->setWordWrap(true);
 	layout->addWidget(note);
 	m_form = new QFormLayout;
+	m_form->setHorizontalSpacing(14);
+	m_form->setVerticalSpacing(10);
 	layout->addLayout(m_form);
-	auto *buttons = new QDialogButtonBox(QDialogButtonBox::Close);
-	connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::close);
-	// Enter in a number field ends the number, not the dialog.
-	for (QAbstractButton *button : buttons->buttons()) {
-		if (auto *push = qobject_cast<QPushButton *>(button)) {
-			push->setAutoDefault(false);
-			push->setDefault(false);
-		}
-	}
-	connect(this, &QDialog::finished, this, &StreamDialog::sendWaiting); // a change made just before closing
-	layout->addWidget(buttons);
-	connect(device, &Device::streamSettingsChanged, this, &StreamDialog::showSettings);
+	layout->addStretch(1);
+	connect(device, &Device::streamSettingsChanged, this, &StreamPanel::showSettings);
 	showSettings();
 }
 
-void StreamDialog::sendWaiting()
+void StreamPanel::hideEvent(QHideEvent *event)
+{
+	QWidget::hideEvent(event);
+	sendWaiting(); // a change made just before the pane closed
+}
+
+void StreamPanel::sendWaiting()
 {
 	const QHash<QString, int> waiting = std::exchange(m_waiting, {});
 	for (auto it = waiting.cbegin(); m_device && it != waiting.cend(); ++it)
 		m_device->setStreamSetting(it.key(), it.value());
 }
 
-void StreamDialog::showSettings()
+void StreamPanel::showSettings()
 {
 	if (!m_device)
 		return;
 	for (const StreamSetting &setting : m_device->streamSettings()) {
 		QSpinBox *field = m_fields.value(setting.id);
 		if (!field) {
-			field = new QSpinBox;
+			field = new QSpinBox(this);
 			field->setObjectName(setting.id);
 			field->setRange(setting.minimum, setting.maximum);
 			field->setSingleStep(qMax(1, (setting.maximum - setting.minimum) / 40));
@@ -65,8 +63,8 @@ void StreamDialog::showSettings()
 			wait->setInterval(500);
 			connect(field, &QSpinBox::valueChanged, wait, qOverload<>(&QTimer::start));
 			connect(field, &QSpinBox::valueChanged, this, [this, id = setting.id](int value) { m_waiting.insert(id, value); });
-			connect(wait, &QTimer::timeout, this, &StreamDialog::sendWaiting);
-			auto *label = new QLabel(setting.name);
+			connect(wait, &QTimer::timeout, this, &StreamPanel::sendWaiting);
+			auto *label = new QLabel(setting.name, this);
 			label->setToolTip(setting.hint);
 			m_form->addRow(label, field);
 			m_fields.insert(setting.id, field);

@@ -108,8 +108,10 @@ QPainterPath markPath(const char *text)
 	return path;
 }
 
+} // namespace
+
 // What kind of device a row is, in a square of 24 units: the mark people know it by.
-void paintKind(QPainter *painter, const QRectF &square, const QString &driver, const Theme::Colours &c)
+void DeviceDelegate::paintKind(QPainter *painter, const QRectF &square, const QString &driver, const Theme::Colours &c)
 {
 	painter->save();
 	painter->translate(square.topLeft());
@@ -144,8 +146,6 @@ void paintKind(QPainter *painter, const QRectF &square, const QString &driver, c
 	}
 	painter->restore();
 }
-
-} // namespace
 
 QRect DeviceDelegate::menuRect(const QRect &row)
 {

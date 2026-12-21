@@ -143,8 +143,8 @@ QJsonArray McpServer::tools()
 			{{QStringLiteral("text"), field("string", "The text.")}}, {QStringLiteral("text")}),
 		tool("media_status", "Virtual media of a device that has it: which ways it offers (an image file as a CD, its file "
 			"store as a USB flash drive), what the computer sees now, and the files in the device's store.", {}),
-		tool("media_mount_image", "Shows the computer one image file from the device's store as a CD, for example to boot "
-			"an installer. It replaces what the computer saw from this device before.",
+		tool("media_mount_image", "Shows the computer one image file from the device's store: an .iso as a CD, any other image as a "
+			"read-only USB flash drive, for example to boot an installer. It replaces what the computer saw from this device before.",
 			{{QStringLiteral("image"), field("string", "The file's name, from media_status.")}}, {QStringLiteral("image")}),
 		tool("media_share_files", "Shows the computer the device's whole file store as a USB flash drive, which it can read "
 			"and write. The device cannot list or change its files meanwhile.", {}),
@@ -451,7 +451,7 @@ void McpServer::media(const QString &tool, Session *session, const QJsonObject &
 			files.append(QJsonObject{{QStringLiteral("name"), image.name}, {QStringLiteral("bytes"), image.size}, {QStringLiteral("complete"), image.complete}});
 		QJsonObject result{{QStringLiteral("offers"), offers},
 			{QStringLiteral("computer_sees"), state.shared ? QStringLiteral("the file store as a USB flash drive")
-				: state.connected ? QStringLiteral("%1 as a CD").arg(state.image) : QStringLiteral("nothing")}};
+				: state.connected ? QStringLiteral("%1 as %2").arg(state.image, state.cdrom ? QStringLiteral("a CD") : QStringLiteral("a flash drive")) : QStringLiteral("nothing")}};
 		if (state.shared) {
 			result.insert(QStringLiteral("files"), QStringLiteral("with the computer; listed again after media_disconnect"));
 		} else {

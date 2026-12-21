@@ -87,6 +87,16 @@ QStatusBar QToolButton:hover { background: @hover; color: @text; }
 QListWidget#deviceList { background: transparent; border: none; outline: none; padding: 0; }
 QListWidget#deviceList::item, QListWidget#deviceList::item:hover, QListWidget#deviceList::item:selected { background: transparent; padding: 0; }
 
+/* The pane at the side of a session's picture */
+QFrame#sidePane { background: @window; border-left: 1px solid @border; }
+QScrollArea#paneScroll, QWidget#paneContent { background: transparent; }
+QTabBar#paneTabs::tab { background: transparent; color: @secondary; padding: 7px 12px; border: none; border-bottom: 2px solid transparent; }
+QTabBar#paneTabs::tab:hover { color: @text; }
+QTabBar#paneTabs::tab:selected { color: @text; border-bottom: 2px solid @accent; }
+QToolButton#paneClose { background: transparent; border: none; padding: 4px 8px; color: @secondary; }
+QToolButton#paneClose:hover { background: @hover; color: @text; }
+QLabel#problem { color: @danger; }
+
 /* Status bars */
 QStatusBar { background: @window; border-top: 1px solid @border; color: @secondary; }
 QStatusBar::item { border: none; }

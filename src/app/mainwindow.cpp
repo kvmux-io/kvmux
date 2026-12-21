@@ -7,7 +7,8 @@
 #include "devicedelegate.h"
 #include "devicepage.h"
 #include "passwordprompt.h"
-#include "portpicker.h"
+#include "devicelist.h"
+#include "portpage.h"
 #include "sessionwindow.h"
 #include "theme.h"
 
@@ -34,7 +35,10 @@
 #include <QDropEvent>
 #include <QMouseEvent>
 #include <QShortcut>
+#include <QPainter>
+#include <QPainterPath>
 #include <QStackedWidget>
+#include <QToolButton>
 #include <QVBoxLayout>
 
 using namespace kvmux;
@@ -76,7 +80,7 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent)
 	m_connect = button(tr("Connect"), "primary", &MainWindow::connectDevice);
 	layout->addLayout(top);
 
-	m_list = new QListWidget(page);
+	m_list = new DeviceList(page);
 	m_list->setObjectName(QStringLiteral("deviceList"));
 	m_list->setItemDelegate(new DeviceDelegate(m_list));
 	m_list->setMouseTracking(true); // for the cards' hover
@@ -104,9 +108,9 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent)
 		statusBar()->showMessage(tr("The password of %1 could not be read: %2").arg(name, error), 8000);
 	});
 	statusBar()->showMessage(m_store.path());
-	buildViewMenu();
 	buildAgentsMenu();
 	buildToolsMenu();
+	buildAppearanceButton();
 	buildTray();
 	refresh();
 	// The screens of the open devices, in their rows, now and then.
@@ -424,17 +428,35 @@ void MainWindow::connectDevice()
 			m_manager.open(id, {}, {}, show, password);
 			return;
 		}
-		// Several machines behind it and none named: ask which. Each gets a window of its own.
-		DeviceConfig withPassword = *config;
-		withPassword.password = password;
-		PortPicker picker(withPassword, this);
-		const bool chosen = picker.exec() == QDialog::Accepted;
-		if (!picker.trustedFingerprint().isEmpty()) {
-			config->tlsFingerprint = picker.trustedFingerprint();
-			m_store.save(*config);
+		// Several machines behind it and none named: a page asks which. Each gets a window of its own.
+		openPortPage(*config, password);
+	});
+}
+
+void MainWindow::openPortPage(const DeviceConfig &config, const QString &password)
+{
+	closePages();
+	DeviceConfig withPassword = config;
+	withPassword.password = password;
+	auto *page = new PortPage(withPassword, m_pages);
+	m_pages->addWidget(page);
+	m_pages->setCurrentWidget(page);
+	const QString id = config.id;
+	connect(page, &EditPage::closed, this, &MainWindow::closePages);
+	connect(page, &PortPage::certificateTrusted, this, [this, id](const QByteArray &sha256) {
+		if (auto saved = m_store.device(id)) {
+			saved->tlsFingerprint = sha256;
+			m_store.save(*saved);
 		}
-		if (chosen)
-			m_manager.open(id, picker.portId(), picker.portName(), show, password);
+	});
+	connect(page, &PortPage::chosen, this, [this, id, password](const QString &portId, const QString &portName) {
+		closePages();
+		m_manager.open(id, portId, portName, [this](Session *session, const QString &error) {
+			if (session)
+				showSession(session);
+			else
+				QMessageBox::warning(this, windowTitle(), error);
+		}, password);
 	});
 }
 
@@ -501,19 +523,67 @@ void MainWindow::showDeviceMenu(const QPoint &position)
 	menu.exec(m_list->viewport()->mapToGlobal(position));
 }
 
-void MainWindow::buildViewMenu()
+// One button in the status line for the appearance: its picture says which of the three it is
+// (a moon, a sun, or half of each for "as the system"), and a click goes to the next.
+void MainWindow::buildAppearanceButton()
 {
-	QMenu *appearance = menuBar()->addMenu(tr("View"))->addMenu(tr("Appearance"));
-	auto *group = new QActionGroup(this);
-	const std::pair<QString, Theme::Choice> choices[] = {
-		{tr("As the System"), Theme::Choice::System}, {tr("Light"), Theme::Choice::Light}, {tr("Dark"), Theme::Choice::Dark}};
-	for (const auto &[title, choice] : choices) {
-		QAction *action = appearance->addAction(title);
-		action->setCheckable(true);
-		action->setChecked(Theme::instance()->choice() == choice);
-		group->addAction(action);
-		connect(action, &QAction::triggered, this, [choice] { Theme::instance()->setChoice(choice); });
-	}
+	m_appearance = new QToolButton(this);
+	m_appearance->setObjectName(QStringLiteral("appearance"));
+	m_appearance->setAutoRaise(true);
+	m_appearance->setFocusPolicy(Qt::TabFocus);
+	statusBar()->addPermanentWidget(m_appearance);
+	const auto show = [this] {
+		const Theme::Choice choice = Theme::instance()->choice();
+		const qreal ratio = devicePixelRatioF();
+		QPixmap picture(QSize(16, 16) * ratio);
+		picture.setDevicePixelRatio(ratio);
+		picture.fill(Qt::transparent);
+		{
+			QPainter painter(&picture);
+			painter.setRenderHint(QPainter::Antialiasing);
+			const QColor colour = Theme::instance()->colours().secondary;
+			painter.setPen(QPen(colour, 1.4, Qt::SolidLine, Qt::RoundCap));
+			if (choice == Theme::Choice::Dark) {
+				// A moon: a disc with a bite out of it.
+				QPainterPath moon, bite;
+				moon.addEllipse(QPointF(8, 8), 6, 6);
+				bite.addEllipse(QPointF(11, 5.5), 5, 5);
+				painter.setPen(Qt::NoPen);
+				painter.setBrush(colour);
+				painter.drawPath(moon.subtracted(bite));
+			} else if (choice == Theme::Choice::Light) {
+				// A sun: a disc and its rays.
+				painter.setBrush(colour);
+				painter.drawEllipse(QPointF(8, 8), 3, 3);
+				for (int ray = 0; ray < 8; ++ray) {
+					painter.save();
+					painter.translate(8, 8);
+					painter.rotate(ray * 45);
+					painter.drawLine(QPointF(0, -5.2), QPointF(0, -7));
+					painter.restore();
+				}
+			} else {
+				// As the system: a circle, one half filled.
+				painter.setBrush(Qt::NoBrush);
+				painter.drawEllipse(QPointF(8, 8), 6, 6);
+				painter.setBrush(colour);
+				painter.setPen(Qt::NoPen);
+				painter.drawPie(QRectF(2, 2, 12, 12), 90 * 16, 180 * 16);
+			}
+		}
+		m_appearance->setIcon(QIcon(picture));
+		const QString now = choice == Theme::Choice::Dark ? tr("dark") : choice == Theme::Choice::Light ? tr("light") : tr("as the system");
+		const QString next = choice == Theme::Choice::Dark ? tr("light") : choice == Theme::Choice::Light ? tr("as the system") : tr("dark");
+		m_appearance->setAccessibleName(tr("Appearance: %1").arg(now));
+		m_appearance->setToolTip(tr("Appearance: %1. Click for %2.").arg(now, next));
+	};
+	connect(m_appearance, &QToolButton::clicked, this, [] {
+		const Theme::Choice choice = Theme::instance()->choice();
+		Theme::instance()->setChoice(choice == Theme::Choice::Dark ? Theme::Choice::Light
+			: choice == Theme::Choice::Light ? Theme::Choice::System : Theme::Choice::Dark);
+	});
+	connect(Theme::instance(), &Theme::changed, m_appearance, show);
+	show();
 }
 
 void MainWindow::buildToolsMenu()

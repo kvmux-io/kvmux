@@ -5,6 +5,7 @@
 #include "core/session.h"
 
 #include <QElapsedTimer>
+#include <QHash>
 #include <QMainWindow>
 #include <QPointer>
 #include <QTimer>
@@ -14,7 +15,11 @@ class ControlBanner;
 class FailurePanel;
 class FullScreenBar;
 class QLabel;
+class QCheckBox;
+class QComboBox;
 class QMenu;
+class QPushButton;
+class SidePane;
 class VideoView;
 
 // One window on one session: the device's picture, the person's keyboard and mouse, and the menu
@@ -40,6 +45,7 @@ public:
 
 private:
 	void buildMenus();
+	void buildPane();
 	void askAboutCertificate(const QByteArray &sha256, const QString &details);
 	void updateStatus();
 	void updateFailure();
@@ -72,7 +78,11 @@ private:
 	QLabel *m_recordStatus = nullptr; // in the status line: how long, how large
 	VideoView *m_view = nullptr;
 	QLabel *m_status = nullptr;
-	QMenu *m_keysMenu = nullptr;
+	SidePane *m_pane = nullptr; // over the right of the picture: media, stream settings, recording, actions
+	QPushButton *m_paneRecord = nullptr;
+	QLabel *m_paneRecordInfo = nullptr;
+	QHash<QString, QAction *> m_qualityActions; // by the quality's name
+	QAction *m_recordSound = nullptr;
 	FullScreenBar *m_bar = nullptr;
 	quint64 m_lastFrames = 0;
 	QElapsedTimer m_statusClock;

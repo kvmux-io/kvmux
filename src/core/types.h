@@ -102,8 +102,9 @@ struct MediaState {
 	bool working = false;   // a change asked through this Device is on its way
 	bool canInsert = false; // it can show an image as a CD
 	bool canShare = false;  // it can show its store as a flash drive
-	bool connected = false; // the machine sees the image as a CD
-	QString image;          // the image chosen for the CD; empty: none
+	bool connected = false; // the machine sees the image
+	QString image;          // the image chosen for the drive; empty: none
+	bool cdrom = true;      // the image is shown as a CD; false: as a flash drive
 	bool shared = false;    // the machine sees the store as a flash drive; the device cannot
 	                        // read the store meanwhile, so images is empty
 	QList<MediaImage> images;

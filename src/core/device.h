@@ -96,7 +96,8 @@ public:
 
 	virtual MediaState mediaState() const;
 	virtual void refreshMedia();
-	// Shows an image from the device's store to the machine as a CD (mediaState().canInsert).
+	// Shows an image from the device's store to the machine (mediaState().canInsert): an .iso
+	// as a CD, any other image as a flash drive that cannot be written to.
 	virtual void insertMedia(const QString &image);
 	// Shows the whole store to the machine as a flash drive (mediaState().canShare).
 	virtual void shareMediaStore();

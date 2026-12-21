@@ -17,6 +17,7 @@ class QListWidget;
 class QListWidgetItem;
 class QStackedWidget;
 class QPushButton;
+class QToolButton;
 class QSystemTrayIcon;
 class SessionWindow;
 
@@ -45,7 +46,9 @@ private:
 	void showSession(kvmux::Session *session);
 	void updateActions();
 	void buildAgentsMenu();
-	void buildViewMenu();
+	void buildAppearanceButton();
+	// The page that lets the person pick one of a device's machines, then opens it.
+	void openPortPage(const kvmux::DeviceConfig &config, const QString &password);
 	void buildToolsMenu();
 	void showDeviceMenu(const QPoint &position);
 	void applyAgentSettings();
@@ -63,6 +66,7 @@ private:
 	kvmux::McpHttpServer m_http{&m_mcp};
 	QAction *m_allowAgents = nullptr, *m_showAgents = nullptr, *m_copyAgentSetup = nullptr;
 	QLabel *m_agentStatus = nullptr;
+	QToolButton *m_appearance = nullptr; // dark, light or as the system: a click goes to the next
 	QSystemTrayIcon *m_tray = nullptr; // null where the system has no tray
 	QHash<QString, QPointer<SessionWindow>> m_windows;
 };

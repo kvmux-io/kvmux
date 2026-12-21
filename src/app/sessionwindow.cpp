@@ -6,8 +6,9 @@
 #include "devicepage.h"
 #include "passwordprompt.h"
 #include "certificateprompt.h"
-#include "mediadialog.h"
-#include "streamdialog.h"
+#include "mediapanel.h"
+#include "sidepane.h"
+#include "streampanel.h"
 
 #include "controlbanner.h"
 #include "fullscreenbar.h"
@@ -17,7 +18,10 @@
 
 #include "core/keymap.h"
 
+#include <QCheckBox>
 #include <QClipboard>
+#include <QComboBox>
+#include <QVBoxLayout>
 #include <QDir>
 #include <QFileDialog>
 #include <QFileInfo>
@@ -100,9 +104,19 @@ SessionWindow::SessionWindow(Session *session, QWidget *parent)
 			QMessageBox::warning(this, tr("Recording"), tr("The recording ended: %1").arg(error));
 	});
 	connect(m_view, &VideoView::devicePointerMoved, recorder, &Recorder::setPointerPosition);
+	m_pane = new SidePane(m_view);
+	connect(m_pane, &SidePane::closed, this, [this] { m_view->setFocus(); });
 	buildMenus();
+	buildPane();
 
-	m_bar = new FullScreenBar(device->config().name, m_keysMenu, this);
+	// The bar of full screen has every menu the window has.
+	QList<QMenu *> menus;
+	for (const QAction *action : menuBar()->actions()) {
+		if (action->menu())
+			menus.append(action->menu());
+	}
+	m_bar = new FullScreenBar(device->config().name, menus, this);
+	connect(m_bar, &FullScreenBar::paneRequested, m_pane, &SidePane::toggle);
 	m_bar->setEdge(Qt::Edge(QSettings().value(QStringLiteral("fullScreen/barEdge"), int(Qt::TopEdge)).toInt()));
 	connect(m_bar, &FullScreenBar::exitFullScreenRequested, this, &SessionWindow::toggleFullScreen);
 	connect(m_view, &VideoView::pointerMoved, this, [this](const QPointF &position) {
@@ -255,6 +269,7 @@ bool SessionWindow::eventFilter(QObject *watched, QEvent *event)
 	if (watched == m_view && event->type() == QEvent::Resize) {
 		m_banner->place();
 		m_failure->place();
+		m_pane->place();
 		m_recordBadge->move(m_view->width() - m_recordBadge->width() - 12, 12);
 		if (m_matchWindow && m_matchWindow->isChecked())
 			m_screenSizeTimer.start(); // again with each step of a drag: it fires once the drag rests
@@ -271,20 +286,12 @@ void SessionWindow::buildMenus()
 	m_giveControl = session->addAction(tr("Give Control Back to the Agent"), this, [this] { m_session->setControl(Session::Control::Agent); });
 	m_giveControl->setEnabled(false);
 	if (m_device->capabilities().testFlag(Capability::VirtualMedia)) {
-		QAction *media = session->addAction(tr("Virtual Media..."), this, [this] {
-			auto *dialog = new MediaDialog(m_device, this);
-			dialog->setAttribute(Qt::WA_DeleteOnClose);
-			dialog->show(); // beside the picture: the machine's reaction is the point
-		});
+		// In the pane beside the picture: the machine's reaction is the point.
+		QAction *media = session->addAction(tr("Virtual Media"), this, [this] { m_pane->open(QStringLiteral("media")); });
 		media->setObjectName(QStringLiteral("virtualMedia"));
 	}
 	if (m_device->capabilities().testFlag(Capability::StreamSettings)) {
-		QAction *stream = session->addAction(tr("Stream Settings..."), this, [this] {
-			m_view->releaseAllKeys();
-			auto *dialog = new StreamDialog(m_device, this);
-			dialog->setAttribute(Qt::WA_DeleteOnClose);
-			dialog->show(); // beside the picture, which shows what a change does
-		});
+		QAction *stream = session->addAction(tr("Stream Settings"), this, [this] { m_pane->open(QStringLiteral("stream")); });
 		stream->setObjectName(QStringLiteral("streamSettings"));
 	}
 	// The machine's sound plays on this computer unless the device is set up otherwise (its
@@ -320,7 +327,7 @@ void SessionWindow::buildMenus()
 	m_record->setObjectName(QStringLiteral("record"));
 	m_record->setShortcut(QKeySequence(Qt::CTRL | Qt::ALT | Qt::SHIFT | Qt::Key_R)); // works in full screen too
 	if (m_device->capabilities().testFlag(Capability::Audio)) {
-		QAction *sound = session->addAction(tr("Record Sound"));
+		QAction *sound = m_recordSound = session->addAction(tr("Record Sound"));
 		sound->setObjectName(QStringLiteral("recordSound"));
 		sound->setCheckable(true);
 		sound->setChecked(QSettings().value(QStringLiteral("record/sound"), true).toBool());
@@ -348,6 +355,7 @@ void SessionWindow::buildMenus()
 			action->setChecked(current == QLatin1String(choice.name));
 			group->addAction(action);
 			const QString name = QLatin1String(choice.name);
+			m_qualityActions.insert(name, action);
 			connect(action, &QAction::triggered, this, [name] { QSettings().setValue(QStringLiteral("record/quality"), name); });
 		}
 		quality->addSeparator();
@@ -372,6 +380,8 @@ void SessionWindow::buildMenus()
 	QMenu *view = menuBar()->addMenu(tr("View"));
 	QAction *fullScreen = view->addAction(tr("Full Screen"), this, &SessionWindow::toggleFullScreen);
 	fullScreen->setShortcut(QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_Return));
+	QAction *panel = view->addAction(tr("Side Panel"), this, [this] { m_pane->toggle(); });
+	panel->setObjectName(QStringLiteral("sidePanel"));
 
 	QSettings settings;
 	QMenu *barEdge = view->addMenu(tr("Full Screen Bar"));
@@ -452,7 +462,6 @@ void SessionWindow::buildMenus()
 	}
 
 	QMenu *keys = menuBar()->addMenu(tr("Keys"));
-	m_keysMenu = keys;
 	if (KeyGrab::isSupported()) {
 		QAction *grab = keys->addAction(tr("Send System Keys to Device"));
 		grab->setCheckable(true);
@@ -487,6 +496,93 @@ void SessionWindow::buildMenus()
 				m_device->tapKeys(usages);
 		});
 	}
+}
+
+// The pane's sections: what the device has, then recording and the device's own actions.
+void SessionWindow::buildPane()
+{
+	if (m_device->capabilities().testFlag(Capability::VirtualMedia))
+		m_pane->addSection(QStringLiteral("media"), tr("Media"), new MediaPanel(m_device));
+	if (m_device->capabilities().testFlag(Capability::StreamSettings))
+		m_pane->addSection(QStringLiteral("stream"), tr("Stream"), new StreamPanel(m_device));
+
+	auto *recording = new QWidget;
+	auto *layout = new QVBoxLayout(recording);
+	layout->setContentsMargins(14, 12, 14, 12);
+	layout->setSpacing(10);
+	m_paneRecord = new QPushButton(recording);
+	m_paneRecord->setObjectName(QStringLiteral("paneRecord"));
+	m_paneRecord->setProperty("role", QStringLiteral("primary"));
+	m_paneRecord->setAutoDefault(false);
+	connect(m_paneRecord, &QPushButton::clicked, this, &SessionWindow::toggleRecording);
+	layout->addWidget(m_paneRecord, 0, Qt::AlignLeft);
+	m_paneRecordInfo = new QLabel(recording);
+	m_paneRecordInfo->setObjectName(QStringLiteral("paneRecordInfo"));
+	m_paneRecordInfo->setWordWrap(true);
+	layout->addWidget(m_paneRecordInfo);
+	auto *qualityLabel = new QLabel(tr("Quality of the next recording"), recording);
+	qualityLabel->setObjectName(QStringLiteral("section"));
+	layout->addWidget(qualityLabel);
+	auto *quality = new QComboBox(recording);
+	quality->setObjectName(QStringLiteral("paneQuality"));
+	quality->setAccessibleName(tr("Recording quality"));
+	for (const char *name : {"standard", "high", "lossless"}) {
+		QAction *action = m_qualityActions.value(QLatin1String(name));
+		quality->addItem(action->text(), QLatin1String(name));
+		quality->setItemData(quality->count() - 1, action->toolTip(), Qt::ToolTipRole);
+		if (action->isChecked())
+			quality->setCurrentIndex(quality->count() - 1);
+		// The menu and the pane show the same choice.
+		connect(action, &QAction::toggled, quality, [quality, index = quality->count() - 1](bool on) {
+			if (on && quality->currentIndex() != index)
+				quality->setCurrentIndex(index);
+		});
+	}
+	connect(quality, &QComboBox::currentIndexChanged, this, [this, quality] {
+		if (QAction *action = m_qualityActions.value(quality->currentData().toString()); action && !action->isChecked())
+			action->trigger();
+	});
+	layout->addWidget(quality);
+	if (m_recordSound) {
+		auto *sound = new QCheckBox(tr("Record the machine's sound"), recording);
+		sound->setObjectName(QStringLiteral("paneRecordSound"));
+		sound->setChecked(m_recordSound->isChecked());
+		connect(sound, &QCheckBox::toggled, m_recordSound, &QAction::setChecked);
+		connect(m_recordSound, &QAction::toggled, sound, &QCheckBox::setChecked);
+		layout->addWidget(sound);
+	}
+	auto *note = new QLabel(tr("A KVM's own video is saved as it arrives; its quality is under Stream. While a recording runs, the remote screen keeps its size."), recording);
+	note->setObjectName(QStringLiteral("hint"));
+	note->setWordWrap(true);
+	layout->addWidget(note);
+	layout->addStretch(1);
+	m_pane->addSection(QStringLiteral("recording"), tr("Recording"), recording);
+
+	if (!m_device->config().actions.isEmpty()) {
+		auto *actions = new QWidget;
+		auto *column = new QVBoxLayout(actions);
+		column->setContentsMargins(14, 12, 14, 12);
+		column->setSpacing(8);
+		auto *said = new QLabel(actions);
+		said->setObjectName(QStringLiteral("paneActionStatus"));
+		said->setWordWrap(true);
+		for (const DeviceAction &action : m_device->config().actions) {
+			auto *button = new QPushButton(action.name, actions);
+			button->setAutoDefault(false);
+			connect(button, &QPushButton::clicked, this, [this, action, said] {
+				said->setText(tr("%1: running...").arg(action.name));
+				runDeviceAction(this, m_device->config(), action, [said = QPointer<QLabel>(said)](const QString &message) {
+					if (said)
+						said->setText(message);
+				});
+			});
+			column->addWidget(button, 0, Qt::AlignLeft);
+		}
+		column->addWidget(said);
+		column->addStretch(1);
+		m_pane->addSection(QStringLiteral("actions"), tr("Actions"), actions);
+	}
+	updateRecording();
 }
 
 void SessionWindow::toggleRecording()
@@ -548,6 +644,11 @@ void SessionWindow::updateRecording()
 	Recorder *recorder = m_session->recorder();
 	const bool on = recorder->isRecording();
 	m_record->setText(on ? tr("Stop Recording") : tr("Start Recording..."));
+	if (m_paneRecord) {
+		m_paneRecord->setText(m_record->text());
+		if (!on)
+			m_paneRecordInfo->setText(tr("Nothing is being recorded."));
+	}
 	m_recordBadge->setVisible(on);
 	m_recordBadge->move(m_view->width() - m_recordBadge->width() - 12, 12);
 	m_recordBadge->raise();
@@ -563,6 +664,8 @@ void SessionWindow::updateRecording()
 	else
 		text += tr("  waiting for the first picture");
 	m_recordStatus->setText(text);
+	if (m_paneRecordInfo)
+		m_paneRecordInfo->setText(text);
 }
 
 void SessionWindow::updateFailure()

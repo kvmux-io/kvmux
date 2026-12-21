@@ -93,7 +93,8 @@ void GlkvmDevice::readStreamSettings()
 			QString name, unit, hint;
 		} known[] = {
 			{"h264_bitrate", tr("Bit rate"), tr("kbit/s"), tr("More bits give a cleaner picture, above all while it moves, and need a faster network.")},
-			{"desired_fps", tr("Pictures a second"), QString(), tr("The most the device sends; 0 leaves it to the device.")},
+			// Not desired_fps: the H.264 stream sends every picture the HDMI input delivers, whatever
+			// that says (measured: 60 a second at 40 and at 15).
 			{"h264_gop", tr("Key frame every"), tr("pictures"), tr("A whole picture this often; the ones between hold only what changed. A recording begins with one.")},
 		};
 		QList<StreamSetting> settings;
@@ -571,6 +572,7 @@ void GlkvmDevice::refreshMedia()
 		m_msd.canShare = result.contains(QLatin1String("drive_partition"));
 		m_msd.connected = drive.value(QLatin1String("connected")).toBool();
 		m_msd.image = drive.value(QLatin1String("image")).toObject().value(QLatin1String("name")).toString();
+		m_msd.cdrom = drive.value(QLatin1String("cdrom")).toBool(true);
 		m_msd.shared = result.value(QLatin1String("drive_partition")).toObject().value(QLatin1String("connected")).toBool();
 		m_msd.images.clear();
 		const QJsonObject images = storage.value(QLatin1String("images")).toObject();
@@ -656,8 +658,10 @@ void GlkvmDevice::insertMedia(const QString &image)
 	emit mediaChanged();
 	// kvmd changes the drive only while the machine does not see it.
 	mediaDisconnect([this, image] {
+		// An .iso is a CD; any other image is a flash drive's content. Neither is written to.
+		const bool cd = image.endsWith(QLatin1String(".iso"), Qt::CaseInsensitive);
 		const QUrl params = mediaUrl(QStringLiteral("/set_params"), {{QStringLiteral("image"), image},
-			{QStringLiteral("cdrom"), QStringLiteral("1")}, {QStringLiteral("rw"), QStringLiteral("0")}});
+			{QStringLiteral("cdrom"), cd ? QStringLiteral("1") : QStringLiteral("0")}, {QStringLiteral("rw"), QStringLiteral("0")}});
 		mediaCall(params, nullptr, [this] {
 			mediaCall(mediaUrl(QStringLiteral("/set_connected"), {{QStringLiteral("connected"), QStringLiteral("1")}}), nullptr, [this] { mediaDone(); });
 		});

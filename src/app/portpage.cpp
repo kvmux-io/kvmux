@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
-#include "portpicker.h"
+#include "portpage.h"
 
 #include "certificateprompt.h"
 #include "core/device.h"
 #include "core/driverregistry.h"
 
-#include <QDialogButtonBox>
+#include <QHBoxLayout>
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
@@ -15,38 +15,34 @@
 
 using namespace kvmux;
 
-PortPicker::PortPicker(const DeviceConfig &config, QWidget *parent) : QDialog(parent)
+PortPage::PortPage(const DeviceConfig &config, QWidget *parent) : EditPage(config.name, tr("Devices"), tr("Connect"), parent)
 {
-	setWindowTitle(config.name);
-	resize(440, 480);
-
-	auto *layout = new QVBoxLayout(this);
-	layout->setContentsMargins(20, 18, 20, 16);
-	layout->setSpacing(10);
+	setObjectName(QStringLiteral("portPage"));
 	m_status = new QLabel(this);
 	m_status->setObjectName(QStringLiteral("portStatus"));
 	m_status->setWordWrap(true);
-	layout->addWidget(m_status);
+	auto *top = new QHBoxLayout;
 	m_filter = new QLineEdit(this);
 	m_filter->setObjectName(QStringLiteral("portFilter"));
 	m_filter->setPlaceholderText(tr("Filter by name or number"));
 	m_filter->setAccessibleName(tr("Filter"));
 	m_filter->setClearButtonEnabled(true);
-	layout->addWidget(m_filter);
-	connect(m_filter, &QLineEdit::textChanged, this, &PortPicker::applyFilter);
+	m_refresh = new QPushButton(tr("Refresh"), this);
+	m_refresh->setObjectName(QStringLiteral("portRefresh"));
+	m_refresh->setAutoDefault(false);
+	top->addWidget(m_filter, 1);
+	top->addWidget(m_refresh);
 	m_list = new QListWidget(this);
 	m_list->setObjectName(QStringLiteral("portList"));
 	m_list->setAccessibleName(tr("Machines"));
-	m_list->setSpacing(3);
-	layout->addWidget(m_list, 1);
-	auto *buttons = new QDialogButtonBox(QDialogButtonBox::Cancel, this);
-	m_ok = buttons->addButton(tr("Connect"), QDialogButtonBox::AcceptRole);
-	m_ok->setProperty("role", "primary");
-	m_ok->setEnabled(false);
-	m_refresh = buttons->addButton(tr("Refresh"), QDialogButtonBox::ActionRole);
-	m_refresh->setObjectName(QStringLiteral("portRefresh"));
-	m_refresh->setAutoDefault(false);
-	layout->addWidget(buttons);
+	m_list->setSpacing(2);
+	m_list->setMinimumHeight(260);
+	body()->addWidget(m_status);
+	body()->addLayout(top);
+	body()->addWidget(m_list, 1);
+	saveButton()->setEnabled(false);
+
+	connect(m_filter, &QLineEdit::textChanged, this, &PortPage::applyFilter);
 	// Reads the list again: a guest may have been started or stopped meanwhile.
 	connect(m_refresh, &QPushButton::clicked, this, [this] {
 		if (!m_device)
@@ -54,14 +50,8 @@ PortPicker::PortPicker(const DeviceConfig &config, QWidget *parent) : QDialog(pa
 		m_device->close();
 		m_device->open();
 	});
-	connect(buttons, &QDialogButtonBox::accepted, this, &PortPicker::accept);
-	connect(buttons, &QDialogButtonBox::rejected, this, &PortPicker::reject);
-	connect(m_list, &QListWidget::itemActivated, this, &PortPicker::accept);
-	connect(m_list, &QListWidget::currentItemChanged, this, [this](QListWidgetItem *item) {
-		m_ok->setEnabled(item != nullptr);
-		if (item)
-			m_ok->setDefault(true); // Enter connects; without this, Cancel keeps the role it got while Connect was off
-	});
+	connect(m_list, &QListWidget::itemActivated, this, [this] { save(); });
+	connect(m_list, &QListWidget::currentItemChanged, this, [this](QListWidgetItem *item) { saveButton()->setEnabled(item != nullptr); });
 
 	m_device = DriverRegistry::instance().create(config, this);
 	if (!m_device) {
@@ -69,24 +59,25 @@ PortPicker::PortPicker(const DeviceConfig &config, QWidget *parent) : QDialog(pa
 		m_refresh->setEnabled(false);
 		return;
 	}
-	connect(m_device, &Device::stateChanged, this, &PortPicker::showState);
-	connect(m_device, &Device::portsChanged, this, &PortPicker::showPorts);
-	connect(m_device, &Device::certificateRejected, this, &PortPicker::askAboutCertificate, Qt::QueuedConnection);
-	// After the dialog is up: a question about the certificate belongs on top of it.
+	connect(m_device, &Device::stateChanged, this, &PortPage::showState);
+	connect(m_device, &Device::portsChanged, this, &PortPage::showPorts);
+	connect(m_device, &Device::certificateRejected, this, &PortPage::askAboutCertificate, Qt::QueuedConnection);
+	// After the page is up: a question about the certificate belongs on top of it.
 	QTimer::singleShot(0, m_device, [this] { m_device->open(); });
 	showState();
+	m_filter->setFocus();
 }
 
-PortPicker::~PortPicker()
+PortPage::~PortPage()
 {
-	// The device says that it closes when it goes: not to a dialog that is half gone.
+	// The device says that it closes when it goes: not to a page that is half gone.
 	if (m_device) {
 		m_device->disconnect(this);
 		delete m_device;
 	}
 }
 
-void PortPicker::showState()
+void PortPage::showState()
 {
 	m_refresh->setEnabled(m_device->state() != Device::State::Connecting);
 	switch (m_device->state()) {
@@ -103,19 +94,21 @@ void PortPicker::showState()
 	}
 }
 
-void PortPicker::showPorts()
+void PortPage::showPorts()
 {
 	// The choice survives a new list, when the machine is still in it.
-	const QString chosen = m_list->currentItem() ? m_list->currentItem()->data(Qt::UserRole).toString() : QString();
+	const QString chosenBefore = m_list->currentItem() ? m_list->currentItem()->data(Qt::UserRole).toString() : QString();
 	m_list->clear();
+	const int rowHeight = m_list->fontMetrics().lineSpacing() * 2 + 14; // two lines, whatever the display's scale
 	for (const PortInfo &port : m_device->ports()) {
 		auto *item = new QListWidgetItem(QStringLiteral("%1\n%2").arg(port.name, port.detail), m_list);
+		item->setSizeHint(QSize(0, rowHeight));
 		item->setData(Qt::UserRole, port.id);
 		item->setData(Qt::UserRole + 1, port.name);
 		if (!port.available) {
 			item->setFlags(item->flags() & ~(Qt::ItemIsEnabled | Qt::ItemIsSelectable));
 			item->setForeground(palette().brush(QPalette::Disabled, QPalette::Text));
-		} else if (port.id == chosen) {
+		} else if (port.id == chosenBefore) {
 			m_list->setCurrentItem(item);
 		}
 	}
@@ -123,7 +116,7 @@ void PortPicker::showPorts()
 	showState();
 }
 
-void PortPicker::applyFilter()
+void PortPage::applyFilter()
 {
 	const QString wanted = m_filter->text().trimmed();
 	for (int row = 0; row < m_list->count(); ++row) {
@@ -149,24 +142,23 @@ void PortPicker::applyFilter()
 		m_list->setCurrentItem(only);
 }
 
-void PortPicker::askAboutCertificate(const QByteArray &sha256, const QString &details)
+void PortPage::askAboutCertificate(const QByteArray &sha256, const QString &details)
 {
 	if (sha256.isEmpty())
 		return; // nothing to trust; the status line says what failed
 	const bool changed = !m_device->config().tlsFingerprint.isEmpty();
 	if (!askToTrustCertificate(this, m_device->config().name, changed, details))
 		return;
-	m_trusted = sha256;
+	emit certificateTrusted(sha256);
 	m_device->trustCertificate(sha256);
 	m_device->open();
 }
 
-void PortPicker::accept()
+bool PortPage::save()
 {
 	const QListWidgetItem *item = m_list->currentItem();
 	if (!item || !(item->flags() & Qt::ItemIsEnabled))
-		return;
-	m_portId = item->data(Qt::UserRole).toString();
-	m_portName = item->data(Qt::UserRole + 1).toString();
-	QDialog::accept();
+		return false;
+	emit chosen(item->data(Qt::UserRole).toString(), item->data(Qt::UserRole + 1).toString());
+	return true;
 }

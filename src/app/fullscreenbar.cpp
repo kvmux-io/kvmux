@@ -11,7 +11,7 @@
 
 Q_LOGGING_CATEGORY(lcBar, "kvmux.bar", QtWarningMsg)
 
-FullScreenBar::FullScreenBar(const QString &title, QMenu *keysMenu, QWidget *owner)
+FullScreenBar::FullScreenBar(const QString &title, const QList<QMenu *> &menus, QWidget *owner)
 	: QWidget(owner, Qt::Tool | Qt::FramelessWindowHint | Qt::WindowStaysOnTopHint | Qt::WindowDoesNotAcceptFocus),
 	  m_owner(owner)
 {
@@ -26,13 +26,24 @@ FullScreenBar::FullScreenBar(const QString &title, QMenu *keysMenu, QWidget *own
 	layout->addWidget(name);
 	layout->addSpacing(12);
 
-	auto *keys = new QToolButton(this);
-	keys->setText(tr("Keys"));
-	keys->setMenu(keysMenu);
-	keys->setPopupMode(QToolButton::InstantPopup);
-	keys->setFocusPolicy(Qt::NoFocus);
-	keys->setAutoRaise(true);
-	layout->addWidget(keys);
+	// Everything the menu bar has: full screen takes nothing away.
+	for (QMenu *menu : menus) {
+		auto *button = new QToolButton(this);
+		button->setText(menu->title());
+		button->setMenu(menu);
+		button->setPopupMode(QToolButton::InstantPopup);
+		button->setFocusPolicy(Qt::NoFocus);
+		button->setAutoRaise(true);
+		layout->addWidget(button);
+	}
+	auto *pane = new QToolButton(this);
+	pane->setObjectName(QStringLiteral("barPane"));
+	pane->setText(tr("Panel"));
+	pane->setToolTip(tr("Virtual media, stream settings, recording"));
+	pane->setFocusPolicy(Qt::NoFocus);
+	pane->setAutoRaise(true);
+	connect(pane, &QToolButton::clicked, this, &FullScreenBar::paneRequested);
+	layout->addWidget(pane);
 
 	auto *exit = new QToolButton(this);
 	exit->setText(tr("Exit Full Screen"));

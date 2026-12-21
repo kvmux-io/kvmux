@@ -6,9 +6,6 @@ qt_add_executable(kvmux WIN32 MACOSX_BUNDLE
 	devicepage.h devicepage.cpp
 	passwordprompt.h passwordprompt.cpp
 	clitool.h clitool.cpp
-	portpicker.h portpicker.cpp
-	mediadialog.h mediadialog.cpp
-	streamdialog.h streamdialog.cpp
 	certificateprompt.h certificateprompt.cpp
 	sessionwindow.h sessionwindow.cpp
 	videoview.h videoview.cpp
@@ -21,6 +18,11 @@ qt_add_executable(kvmux WIN32 MACOSX_BUNDLE
 	gpuimport.h gpuimport.cpp
 	keygrab.h keygrab.cpp
 	fullscreenbar.h fullscreenbar.cpp
+	devicelist.h devicelist.cpp
+	portpage.h portpage.cpp
+	sidepane.h sidepane.cpp
+	mediapanel.h mediapanel.cpp
+	streampanel.h streampanel.cpp
 )
 set_target_properties(kvmux PROPERTIES
 	MACOSX_BUNDLE_INFO_PLIST ${CMAKE_CURRENT_SOURCE_DIR}/Info.plist.in

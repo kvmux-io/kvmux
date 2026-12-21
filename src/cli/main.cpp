@@ -408,7 +408,7 @@ int main(int argc, char *argv[])
 		out << "Offers: " << (media.canInsert ? "an image as a CD" : "") << (media.canInsert && media.canShare ? ", " : "")
 			<< (media.canShare ? "the store as a flash drive" : "") << Qt::endl;
 		out << "The machine sees: " << (media.shared ? QStringLiteral("the store as a flash drive")
-			: media.connected ? media.image + QStringLiteral(" as a CD") : QStringLiteral("nothing")) << Qt::endl;
+			: media.connected ? media.image + (media.cdrom ? QStringLiteral(" as a CD") : QStringLiteral(" as a flash drive")) : QStringLiteral("nothing")) << Qt::endl;
 		if (media.canInsert && !media.connected && !media.image.isEmpty())
 			out << "Chosen for the CD: " << media.image << Qt::endl;
 		if (media.shared)

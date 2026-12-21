@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
 
-#include <QDialog>
 #include <QPointer>
+#include <QTimer>
+#include <QWidget>
 
 class QLabel;
 class QListWidget;
@@ -12,17 +13,20 @@ namespace kvmux {
 class Device;
 }
 
-// Virtual media of one device (Capability::VirtualMedia): the files in the device's store, and
-// the two ways the machine gets them, of which the dialog shows those the device has: one
-// image as a CD, or the whole store as a flash drive.
-class MediaDialog : public QDialog {
+// Virtual media of one device (Capability::VirtualMedia), in the session's pane: the files in
+// the device's store, and the ways the machine gets them, of which the panel shows those the
+// device has: one disk image as a CD or a flash drive, or the whole store as a flash drive.
+class MediaPanel : public QWidget {
 	Q_OBJECT
 public:
-	explicit MediaDialog(kvmux::Device *device, QWidget *parent = nullptr);
+	explicit MediaPanel(kvmux::Device *device, QWidget *parent = nullptr);
+
+protected:
+	void showEvent(QShowEvent *event) override;
+	void hideEvent(QHideEvent *event) override;
 
 private:
 	void showState();
-	void insert();
 	void upload();
 	void remove();
 	QString selectedImage() const;
@@ -30,6 +34,7 @@ private:
 	QPointer<kvmux::Device> m_device;
 	QLabel *m_drive = nullptr;
 	QLabel *m_store = nullptr;
+	QLabel *m_problem = nullptr;
 	QListWidget *m_images = nullptr;
 	QPushButton *m_insert = nullptr;
 	QPushButton *m_share = nullptr;
@@ -38,4 +43,5 @@ private:
 	QPushButton *m_remove = nullptr;
 	QProgressBar *m_progress = nullptr;
 	QPushButton *m_cancelUpload = nullptr;
+	QTimer m_again; // others change the drive too (the device's own web page)
 };
