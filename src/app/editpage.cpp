@@ -7,6 +7,7 @@
 #include <QMessageBox>
 #include <QPushButton>
 #include <QScrollArea>
+#include <QToolButton>
 #include <QVBoxLayout>
 
 EditPage::EditPage(const QString &title, const QString &backText, const QString &saveText, QWidget *parent) : QWidget(parent)
@@ -16,11 +17,16 @@ EditPage::EditPage(const QString &title, const QString &backText, const QString 
 	layout->setSpacing(12);
 
 	auto *top = new QHBoxLayout;
-	top->setSpacing(10);
-	auto *back = new QPushButton(QStringLiteral("\u2039  ") + backText, this);
+	top->setSpacing(4);
+	// Only an arrow, so that the heading stays where the list's heading is.
+	auto *back = new QToolButton(this);
 	back->setObjectName(QStringLiteral("pageBack"));
+	back->setText(QStringLiteral("\u2039"));
 	back->setAccessibleName(tr("Back to %1").arg(backText));
-	back->setAutoDefault(false);
+	back->setToolTip(tr("Back to %1").arg(backText));
+	back->setAutoRaise(true);
+	back->setFixedSize(26, 30);
+	back->setFocusPolicy(Qt::TabFocus);
 	auto *heading = new QLabel(title, this);
 	heading->setObjectName(QStringLiteral("title"));
 	QFont font = heading->font();
@@ -48,7 +54,7 @@ EditPage::EditPage(const QString &title, const QString &backText, const QString 
 	scroll->setWidget(content);
 	layout->addWidget(scroll, 1);
 
-	connect(back, &QPushButton::clicked, this, &EditPage::goBack);
+	connect(back, &QToolButton::clicked, this, &EditPage::goBack);
 	connect(m_save, &QPushButton::clicked, this, [this] { save(); });
 }
 

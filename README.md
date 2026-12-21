@@ -328,3 +328,6 @@ modules that the open-source edition offers under the LGPL, and an LGPL build of
 linked dynamically. The allowed Qt modules are listed in the top `CMakeLists.txt`.
 FreeRDP, which the optional RDP driver uses, is under the Apache licence 2.0; libdatachannel,
 for the sound of GL.iNet KVMs, under the Mozilla Public License 2.0.
+
+The marks of Proxmox, GL.iNet and Windows in the device list are trademarks of their owners and
+only say what kind of device a row is; kvmux is not affiliated with them. See `NOTICE`.

@@ -35,6 +35,8 @@ QPushButton[role="primary"] { background: @accent; color: @onAccent; border: 1px
 QPushButton[role="primary"]:hover { background: @accentHover; border-color: @accentHover; }
 QPushButton[role="primary"]:disabled { background: @raised; color: @faint; border-color: @border; }
 QToolButton::menu-indicator { image: none; }
+QToolButton#pageBack { background: transparent; border: none; padding: 0 0 4px 0; font-size: 26px; color: @secondary; }
+QToolButton#pageBack:hover { background: @hover; color: @text; }
 
 /* Fields */
 QLineEdit, QComboBox, QSpinBox {

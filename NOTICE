@@ -12,3 +12,8 @@ Its builds use these libraries, each under its own licence:
   and, on Windows, cJSON (MIT)
 - libdatachannel (MPL-2.0), in builds with sound from KVMs, and with it libjuice (MPL-2.0),
   libSRTP (BSD-3-Clause), usrsctp (BSD-3-Clause) and plog (MIT)
+
+The device list shows the marks of Proxmox, GL.iNet and Windows to say what kind of device a
+row is. Their outlines come from Simple Icons (CC0-1.0) or are drawn here. The marks are
+trademarks of their owners (Proxmox Server Solutions GmbH, GL Technologies (Hong Kong) Limited,
+Microsoft Corporation); kvmux is not affiliated with them or endorsed by them.

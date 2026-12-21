@@ -94,6 +94,8 @@ bool ProxmoxDevice::replyOk(QNetworkReply *reply, const QString &what)
 		markLoginRefused();
 		fail(tr("Wrong user name, password or token"));
 	}
+	else if (status == 403) // the login is good, but may not do this: say so, and which right is missing
+		fail(tr("%1: this login has no permission for it on the server (%2)").arg(what, reason));
 	else if (status)
 		fail(tr("%1: %2").arg(what, reason.isEmpty() ? QString::number(status) : reason));
 	else
