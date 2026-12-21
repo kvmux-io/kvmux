@@ -7,8 +7,11 @@
 #include <QBuffer>
 #include <QCoreApplication>
 #include <QElapsedTimer>
+#include <QFileInfo>
 #include <QJsonDocument>
+#include <QDir>
 #include <QPointer>
+#include <QStandardPaths>
 #include <QTimer>
 
 #include <memory>
@@ -146,6 +149,22 @@ QJsonArray McpServer::tools()
 		tool("media_share_files", "Shows the computer the device's whole file store as a USB flash drive, which it can read "
 			"and write. The device cannot list or change its files meanwhile.", {}),
 		tool("media_disconnect", "Takes away the CD or the flash drive the computer sees from this device.", {}),
+		tool("record_start", "Starts recording the device's screen, and its sound when it has any, into a video file in "
+			"this computer's video folder. The answer gives the file. The recording runs until record_stop, or until the "
+			"session closes.",
+			{{QStringLiteral("format"), field("string", "mkv (the default; stays playable if cut short) or mp4.")},
+			 {QStringLiteral("quality"), field("string", "standard (the default), high or lossless (mkv only, very large). "
+				"A KVM's own video is saved as it arrives whatever this says; stream_settings governs its quality.")},
+			 {QStringLiteral("sound"), field("boolean", "false: leave the sound out.")}}),
+		tool("record_stop", "Ends the recording you started and gives its file, length and size.", {}),
+		tool("record_status", "Whether the device's screen is being recorded, into which file, and for how long.", {}),
+		tool("stream_settings", "How a KVM compresses its video: for each setting its name, value, least and greatest "
+			"value and unit. These belong to the KVM, for everyone who watches it, and they stay.", {}),
+		tool("set_stream_setting", "Changes one of a KVM's stream settings, for example a higher bit rate before a "
+			"recording. Note the value it had and set it back when you are done.",
+			{{QStringLiteral("setting"), field("string", "The setting's name, from stream_settings.")},
+			 {QStringLiteral("value"), field("integer", "The new value, within the setting's limits.")}},
+			{QStringLiteral("setting"), QStringLiteral("value")}),
 		tool("list_actions", "The actions the person has set up for a device and opened to agents: things around the "
 			"computer that are not the KVM itself, such as switching its power or choosing it on a switch.", {}),
 		tool("run_action", "Runs one of a device's actions, by its name from list_actions.",
@@ -206,7 +225,15 @@ void McpServer::handle(const QJsonObject &message, Reply reply)
 void McpServer::releaseAll()
 {
 	for (Session *session : m_sessions->sessions())
-		session->setAgentAttached(false);
+		leave(session);
+}
+
+void McpServer::leave(Session *session)
+{
+	// A recording the agent started ends with the agent, also where a person keeps the session.
+	if (m_recording.remove(session->id()) && session->recorder()->isRecording())
+		session->recorder()->stop();
+	session->setAgentAttached(false);
 }
 
 QJsonObject McpServer::describe(const DeviceConfig &config) const
@@ -499,7 +526,7 @@ void McpServer::call(const QString &tool, const QJsonObject &arguments, Done don
 			if (named && session->agentAttached()) {
 				++left;
 				stays = stays || session->personAttached();
-				session->setAgentAttached(false);
+				leave(session);
 			}
 		}
 		if (left == 0)
@@ -570,13 +597,18 @@ void McpServer::call(const QString &tool, const QJsonObject &arguments, Done don
 	const bool isMedia = tool.startsWith(QLatin1String("media_"));
 	static const QStringList mediaTools = {QStringLiteral("media_status"), QStringLiteral("media_mount_image"),
 		QStringLiteral("media_share_files"), QStringLiteral("media_disconnect")};
-	if (!isInput && tool != QLatin1String("connect") && tool != QLatin1String("screenshot") && !mediaTools.contains(tool)) {
+	static const QStringList quietTools = {QStringLiteral("record_start"), QStringLiteral("record_stop"), QStringLiteral("record_status"),
+		QStringLiteral("stream_settings"), QStringLiteral("set_stream_setting")};
+	const bool isQuiet = quietTools.contains(tool);
+	if (!isInput && tool != QLatin1String("connect") && tool != QLatin1String("screenshot") && !mediaTools.contains(tool) && !isQuiet) {
 		done(text(QStringLiteral("kvmux has no tool named %1").arg(tool), true));
 		return;
 	}
-	const bool needPicture = tool != QLatin1String("key") && tool != QLatin1String("type_text") && !isMedia;
-	// A drive that comes or goes changes the computer as input does: it needs control too.
-	const bool needControl = isInput || (isMedia && tool != QLatin1String("media_status"));
+	const bool needPicture = tool == QLatin1String("record_start")
+		|| (tool != QLatin1String("key") && tool != QLatin1String("type_text") && !isMedia && !isQuiet);
+	// A drive that comes or goes changes the computer as input does: it needs control too. So
+	// does a stream setting, which changes the picture for everyone.
+	const bool needControl = isInput || (isMedia && tool != QLatin1String("media_status")) || tool == QLatin1String("set_stream_setting");
 	withSession(arguments, needPicture, needControl, [this, tool, arguments, done](Session *session, const QString &error) {
 		if (!session) {
 			done(text(error, true));
@@ -588,6 +620,10 @@ void McpServer::call(const QString &tool, const QJsonObject &arguments, Done don
 			screenshot(session, arguments, done);
 		} else if (tool.startsWith(QLatin1String("media_"))) {
 			media(tool, session, arguments, done);
+		} else if (tool.startsWith(QLatin1String("record_"))) {
+			record(tool, session, arguments, done);
+		} else if (tool == QLatin1String("stream_settings") || tool == QLatin1String("set_stream_setting")) {
+			stream(tool, session, arguments, done);
 		} else if (tool == QLatin1String("key")) {
 			keys(session, arguments, done);
 		} else if (tool == QLatin1String("type_text")) {
@@ -692,6 +728,9 @@ void McpServer::mouse(const QString &tool, Session *session, const QJsonObject &
 		});
 	};
 	device->sendMouseMoveAbsolute(from.x(), from.y());
+	// A recording of a device that sends its pointer apart from the picture draws it there.
+	const QPointer<Recorder> recorder(session->recorder());
+	recorder->setPointerPosition(from.x(), from.y());
 	QString did = QStringLiteral("Moved the pointer.");
 	if (tool == QLatin1String("mouse_click")) {
 		const int clicks = arguments.value(QLatin1String("double")).toBool() ? 2 : 1;
@@ -710,7 +749,11 @@ void McpServer::mouse(const QString &tool, Session *session, const QJsonObject &
 		const int steps = 12;
 		for (int step = 1; step <= steps; ++step) {
 			const QPointF point = from + (to - from) * (double(step) / steps);
-			later(20, [point](Device *d) { d->sendMouseMoveAbsolute(point.x(), point.y()); });
+			later(20, [point, recorder](Device *d) {
+				d->sendMouseMoveAbsolute(point.x(), point.y());
+				if (recorder)
+					recorder->setPointerPosition(point.x(), point.y());
+			});
 		}
 		later(80, [button](Device *d) { d->sendMouseButton(button, false); });
 		did = QStringLiteral("Dragged.");
@@ -735,6 +778,141 @@ void McpServer::mouse(const QString &tool, Session *session, const QJsonObject &
 		did = QStringLiteral("Scrolled %1 by %2.").arg(direction).arg(amount);
 	}
 	QTimer::singleShot(at + 40, this, [done, did] { done(text(did)); });
+}
+
+void McpServer::record(const QString &tool, Session *session, const QJsonObject &arguments, Done done)
+{
+	Recorder *recorder = session->recorder();
+	const auto state = [recorder](const QString &file) {
+		QJsonObject result{{QStringLiteral("recording"), recorder->isRecording()}};
+		if (!file.isEmpty()) {
+			result.insert(QStringLiteral("file"), QDir::toNativeSeparators(file));
+			result.insert(QStringLiteral("megabytes"), qRound(double(QFileInfo(file).size()) / 1e4) / 100.0);
+		}
+		if (recorder->isRecording()) {
+			result.insert(QStringLiteral("seconds"), qRound(double(recorder->elapsedMs()) / 100) / 10.0);
+			if (!recorder->description().isEmpty())
+				result.insert(QStringLiteral("video"), recorder->description());
+		}
+		return QString::fromUtf8(QJsonDocument(result).toJson(QJsonDocument::Indented));
+	};
+	if (tool == QLatin1String("record_status")) {
+		done(text(state(recorder->isRecording() ? recorder->file() : QString())));
+		return;
+	}
+	if (tool == QLatin1String("record_stop")) {
+		if (!recorder->isRecording()) {
+			done(text(QStringLiteral("No recording runs on this device."), true));
+			return;
+		}
+		if (!m_recording.contains(session->id())) {
+			done(text(QStringLiteral("The person started this recording; it is theirs to stop."), true));
+			return;
+		}
+		const double seconds = qRound(double(recorder->elapsedMs()) / 100) / 10.0;
+		m_recording.remove(session->id());
+		recorder->stop(); // waits until the file is whole
+		QJsonObject result = QJsonDocument::fromJson(state(recorder->file()).toUtf8()).object();
+		result.insert(QStringLiteral("seconds"), seconds);
+		done(text(QString::fromUtf8(QJsonDocument(result).toJson(QJsonDocument::Indented))));
+		return;
+	}
+	if (recorder->isRecording()) {
+		done(text(QStringLiteral("This device is being recorded already:\n%1").arg(state(recorder->file())), true));
+		return;
+	}
+	const QString format = arguments.value(QLatin1String("format")).toString(QStringLiteral("mkv")).toLower();
+	if (format != QLatin1String("mkv") && format != QLatin1String("mp4")) {
+		done(text(QStringLiteral("format is mkv or mp4"), true));
+		return;
+	}
+	Recorder::Options options;
+	if (!Recorder::qualityFromName(arguments.value(QLatin1String("quality")).toString(QStringLiteral("standard")), &options.quality)) {
+		done(text(QStringLiteral("quality is standard, high or lossless"), true));
+		return;
+	}
+	options.sound = arguments.value(QLatin1String("sound")).toBool(true);
+	// Where a person's recordings go too. The agent does not choose the place: it could
+	// otherwise write over any file of the person's.
+	QDir folder(QStandardPaths::writableLocation(QStandardPaths::MoviesLocation));
+	if (!folder.mkpath(QStringLiteral("."))) {
+		done(text(QStringLiteral("The video folder %1 cannot be made").arg(QDir::toNativeSeparators(folder.path())), true));
+		return;
+	}
+	options.path = folder.filePath(Recorder::suggestedFileName(session->device()->config().name, format));
+	QString error;
+	if (!recorder->start(options, &error)) {
+		done(text(error, true));
+		return;
+	}
+	m_recording.insert(session->id());
+	// When it ends by itself, it is no longer the agent's: the next one may be the person's.
+	connect(recorder, &Recorder::stopped, this, [this, id = session->id()] { m_recording.remove(id); }, Qt::SingleShotConnection);
+	done(text(state(options.path)));
+}
+
+void McpServer::stream(const QString &tool, Session *session, const QJsonObject &arguments, Done done)
+{
+	Device *device = session->device();
+	if (!device->capabilities().testFlag(Capability::StreamSettings)) {
+		done(text(QStringLiteral("This device has no stream settings"), true));
+		return;
+	}
+	const auto list = [](Device *from) {
+		QJsonArray settings;
+		for (const StreamSetting &setting : from->streamSettings()) {
+			settings.append(QJsonObject{{QStringLiteral("setting"), setting.id}, {QStringLiteral("name"), setting.name},
+				{QStringLiteral("value"), setting.value}, {QStringLiteral("minimum"), setting.minimum},
+				{QStringLiteral("maximum"), setting.maximum}, {QStringLiteral("unit"), setting.unit}});
+		}
+		return QString::fromUtf8(QJsonDocument(settings).toJson(QJsonDocument::Indented));
+	};
+	// The device tells its settings a moment after it connects, and again after each change:
+	// wait for that, but not for ever.
+	const auto whenTold = [this, device, done, list](bool waitAlways) {
+		if (!waitAlways && !device->streamSettings().isEmpty()) {
+			done(text(list(device)));
+			return;
+		}
+		auto answered = std::make_shared<bool>(false);
+		auto *guard = new QObject(this);
+		const auto answer = [device = QPointer<Device>(device), done, list, answered, guard](bool told) {
+			if (*answered)
+				return;
+			*answered = true;
+			guard->deleteLater();
+			if (!device)
+				done(text(QStringLiteral("The session closed"), true));
+			else if (!told && device->streamSettings().isEmpty())
+				done(text(QStringLiteral("The device did not tell its stream settings"), true));
+			else
+				done(text(list(device)));
+		};
+		connect(device, &Device::streamSettingsChanged, guard, [answer] { answer(true); });
+		QTimer::singleShot(4000, guard, [answer] { answer(false); });
+	};
+	if (tool == QLatin1String("stream_settings")) {
+		whenTold(false);
+		return;
+	}
+	const QString wanted = arguments.value(QLatin1String("setting")).toString();
+	if (!arguments.value(QLatin1String("value")).isDouble()) {
+		done(text(QStringLiteral("set_stream_setting needs a value"), true));
+		return;
+	}
+	const int value = arguments.value(QLatin1String("value")).toInt();
+	for (const StreamSetting &setting : device->streamSettings()) {
+		if (setting.id != wanted)
+			continue;
+		if (value < setting.minimum || value > setting.maximum) {
+			done(text(QStringLiteral("%1 goes from %2 to %3").arg(wanted).arg(setting.minimum).arg(setting.maximum), true));
+			return;
+		}
+		whenTold(true);
+		device->setStreamSetting(wanted, value);
+		return;
+	}
+	done(text(QStringLiteral("This device has no stream setting named \"%1\". stream_settings gives the names.").arg(wanted), true));
 }
 
 void McpServer::keys(Session *session, const QJsonObject &arguments, Done done)

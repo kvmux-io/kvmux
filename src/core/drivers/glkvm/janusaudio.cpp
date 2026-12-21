@@ -68,6 +68,8 @@ struct JanusAudio::Media {
 	AVPacket *packet = av_packet_alloc();
 	AVFrame *frame = av_frame_alloc();
 	bool answered = false;
+	quint64 packets = 0, holes = 0;
+	quint16 lastNumber = 0;
 
 	~Media()
 	{
@@ -172,6 +174,9 @@ void JanusAudio::onMessage(const QString &text)
 		}
 	} else if (kind == QLatin1String("webrtcup")) {
 		qCInfo(lcJanus) << "The sound connection is up";
+	} else if (kind == QLatin1String("slowlink")) {
+		// The device counted lost packets, by what this side reported or asked for again.
+		qCDebug(lcJanus).noquote() << "slowlink" << text;
 	}
 }
 
@@ -245,6 +250,13 @@ void JanusAudio::onRtp(const QByteArray &packet)
 	if (opus.isEmpty())
 		return;
 	Media &media = *m_media;
+	// Packets that did not come show as holes in the numbering.
+	const quint16 number = quint16(quint8(packet.at(2)) << 8 | quint8(packet.at(3)));
+	if (media.packets && quint16(number - media.lastNumber) != 1)
+		media.holes++;
+	media.lastNumber = number;
+	if (++media.packets % 500 == 0)
+		qCDebug(lcJanus) << media.packets << "sound packets," << media.holes << "breaks in their numbering";
 	if (!media.decoder) {
 		const AVCodec *codec = avcodec_find_decoder(AV_CODEC_ID_OPUS);
 		AVCodecContext *context = codec ? avcodec_alloc_context3(codec) : nullptr;

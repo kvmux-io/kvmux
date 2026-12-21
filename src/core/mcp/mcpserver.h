@@ -7,6 +7,7 @@
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QObject>
+#include <QSet>
 #include <QTimer>
 
 #include <functional>
@@ -64,10 +65,14 @@ private:
 	void keys(Session *session, const QJsonObject &arguments, Done done);
 	void listPorts(Session *session, Done done);
 	void media(const QString &tool, Session *session, const QJsonObject &arguments, Done done);
+	void record(const QString &tool, Session *session, const QJsonObject &arguments, Done done);
+	void stream(const QString &tool, Session *session, const QJsonObject &arguments, Done done);
+	void leave(Session *session);
 
 	SessionManager *m_sessions = nullptr;
 	bool m_viewByDefault = false;
 	QTimer m_idle;
+	QSet<QString> m_recording; // the sessions whose recording the agent started
 	ActionRunner m_actions;
 };
 

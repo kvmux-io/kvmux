@@ -559,6 +559,10 @@ private:
 		const qint64 begins = (job.ms - m_firstMs) * kAudioRate / 1000 - frames;
 		if (begins + frames <= 0)
 			return true; // from before the file began
+		// A machine whose clock runs a little fast sends more sound than there is time for.
+		// Left alone, the sound would fall behind the pictures by and by: a piece goes instead.
+		if (m_soundFrames > begins + frames + kAudioRate * kSoundAhead / 1000)
+			return true;
 		if (begins > m_soundFrames + kAudioRate * kSoundSlack / 1000) {
 			m_soundPending.append(QByteArray((begins - m_soundFrames) * kAudioFrameBytes, '\0'));
 			m_soundFrames = begins;
@@ -811,7 +815,8 @@ private:
 	double m_lastArrival = 0, m_evenTime = 0, m_pace = 1000.0 / 60;
 	// Sound: a piece that arrives up to kSoundSlack ms late joins the one before; silence is
 	// filled in only kSoundWait ms behind the pictures, so that it never takes a late piece's place.
-	static constexpr qint64 kSoundSlack = 150, kSoundWait = 1000;
+	// Sound that has run kSoundAhead ms ahead of its time loses a piece.
+	static constexpr qint64 kSoundSlack = 150, kSoundWait = 1000, kSoundAhead = 400;
 	AVCodecContext *m_soundEncoder = nullptr;
 	AVStream *m_soundStream = nullptr;
 	AVFrame *m_soundFrame = nullptr;

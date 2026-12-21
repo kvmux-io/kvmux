@@ -280,6 +280,8 @@ The token is in `mcp.json` beside `devices.json`. Whoever has it can use your de
 | `list_ports` | The computers behind a device that has several (a Proxmox server saved without a VM ID). The other tools then take one of them in `port` |
 | `list_actions`, `run_action` | The device's actions that you opened to agents |
 | `media_status`, `media_mount_image`, `media_share_files`, `media_disconnect` | A Comet's virtual drive: an image as a CD, or the file store as a USB flash drive |
+| `record_start`, `record_stop`, `record_status` | A recording of the screen, with its sound, into this computer's video folder. The agent ends only a recording it started; one it leaves running ends when it disconnects |
+| `stream_settings`, `set_stream_setting` | A KVM's bit rate, pictures a second and key frame distance |
 
 ## Adding a driver
 
