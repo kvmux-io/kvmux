@@ -8,8 +8,8 @@
 A native desktop viewer and controller for IP KVMs, built to take new device types easily.
 
 Status: early. It shows a device's screen in a window and sends keyboard, mouse and pasted text.
-Devices are saved in a list, and several can be open at once. An agent can use them too, through
-the built-in MCP server. A device can also carry actions of its own: web requests and commands,
+Devices are saved in a list, and several can be open at once. A session can be recorded into a
+video file. An agent can use the devices too, through the built-in MCP server. A device can also carry actions of its own: web requests and commands,
 for a power switch or a hardware KVM's port.
 
 | Device type | Driver | Notes |
@@ -27,10 +27,10 @@ for a power switch or a hardware KVM's port.
 | `src/core/mcp` | The MCP server: the tools, and the HTTP transport. |
 | `src/core/drivers` | One folder per driver: `glkvm`, `proxmox`, `vnc`, `rdp`. |
 | `src/core/rfb` | The RFB (VNC) protocol, without a transport, for drivers that carry it. |
-| `src/cli` | `kvmux-cli`: the core without windows. `snapshot` saves one picture. |
+| `src/cli` | `kvmux-cli`: the core without windows. `snapshot` saves one picture, `record` a video. |
 | `src/app` | `kvmux`: the GUI. |
 | `branding` | The logo and every icon made from it, with its own notes on use and rights. |
-| `packaging` | What a system or a package needs: the Linux desktop entry, the macOS disk image's layout, the Windows libraries' manifest for vcpkg. |
+| `packaging` | What a system or a package needs: the Linux desktop entry, the macOS disk image's layout, the Windows installer's script, the Windows libraries' manifest for vcpkg. |
 
 ## Video
 
@@ -81,7 +81,9 @@ The automatic builds (`.github/workflows/build.yml`) make Linux x64, Windows x64
 and macOS (Apple Silicon, macOS 14 or later), each with the same two libraries of its own
 making, so that none depends on what a system or a package manager offers:
 
-- a small LGPL FFmpeg that decodes only H.264, H.265 and MJPEG (`scripts/ci-build-ffmpeg.sh`);
+- a small LGPL FFmpeg (`scripts/ci-build-ffmpeg.sh`) that decodes only H.264, H.265 and MJPEG,
+  and for recordings writes Matroska and MP4 and compresses with the system's H.264 encoder,
+  MPEG-4 and Ut Video;
 - FreeRDP with only its libraries (`scripts/ci-build-freerdp.sh`; on Windows from vcpkg, with
   the manifest and triplets in `packaging/vcpkg`).
 
@@ -97,6 +99,11 @@ chmod +x kvmux-x86_64.AppImage
 ./kvmux-x86_64.AppImage
 ./kvmux-x86_64.AppImage cli devices
 ```
+
+The Windows builds also come as one installer for both processors
+(`packaging/windows/kvmux.iss`, for Inno Setup): it carries the x64 and the ARM64 build and
+installs the one that fits the machine, for the current user without a question from Windows,
+or for everyone when asked.
 
 ## Run
 
@@ -119,7 +126,33 @@ In a device's window, while the picture has the focus, every key and the mouse g
 | Ctrl+Alt+R | Connect again, after a failure or a change on the device |
 | Ctrl+Alt+W | Close the session window |
 | Keys menu | Combinations such as Ctrl+Alt+Delete; whether the Windows key, Alt+Tab and Alt+F4 go to the device (Windows only so far). Where they do not, Alt+F4 closes the session window and the device does not get it; the menu's own Alt+F4 sends it |
-| View menu | Small local pointer; which screen edge the full-screen bar uses |
+| View menu | Small local pointer; which screen edge the full-screen bar uses; relative mouse |
+| Session menu | Start and stop a recording, and its quality; virtual media; connect again |
+
+**Relative mouse** (View menu, GL.iNet KVMs, remembered for each device) is for machines that
+ignore the usual mouse, which reports where the pointer is: some firmware screens and boot
+menus, and programs that take the mouse for themselves. The KVM then reports how far the mouse
+moved, and for that kvmux has to hold this computer's pointer in place. A click in the picture
+captures it; pressing and releasing Ctrl+Alt alone frees it, and so does leaving the window.
+Without relative mouse the pointer is never captured, in a window or in full screen. The kind
+of mouse is a setting of the KVM for all its users; kvmux sets it back when the session ends.
+
+**Recording** (Session > Start Recording...) writes what the device shows into a Matroska
+(`.mkv`) or MP4 (`.mp4`) file, until Stop Recording or until the window closes; a red mark over
+the picture and in the status line shows that it runs. Matroska is the default: such a file
+stays playable when the program or the computer stops in the middle, an MP4 does not.
+
+- A KVM's video is saved as it arrives, the very pictures the KVM made, at next to no cost.
+  The recording begins with the stream's next key frame, a moment after the start.
+- The pictures of VNC, Remote Desktop and Proxmox consoles are compressed by kvmux: with the
+  system's H.264 encoder (Media Foundation, VideoToolbox, VA-API), or with MPEG-4 where there
+  is none. Session > Recording Quality chooses how: Standard (small files), High (about three
+  times the bits, for sharp text and clean movement) or Lossless (every pixel, as Ut Video;
+  very large, Matroska only). The mouse pointer, which these devices send apart from the
+  picture, is drawn into the recording where the window's pointer is.
+- When the screen changes its size, the recording goes on in a new file with a number added
+  to its name.
+- No sound yet.
 
 In full screen, rest the pointer on the top edge for a bar with the Keys menu and Exit Full
 Screen.
@@ -130,7 +163,10 @@ Screen.
 kvmux-cli add --name desk --url https://kvm.example --password-file password.txt
 kvmux-cli snapshot --device desk --trust --out shot.png
 kvmux-cli latency --device desk
+kvmux-cli record --device desk --out desk.mkv
 ```
+
+`record` runs until Ctrl+C, or for `--seconds`; `--quality` is `standard`, `high` or `lossless`.
 
 `--trust` is needed once for a self-signed device. See `kvmux-cli --help` for `move`, `click`,
 `tap` and `paste`. Both programs also take `--url` with `--password-file` for a device that is
