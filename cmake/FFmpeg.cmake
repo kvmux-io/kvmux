@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
-# Provides the imported target kvmux::ffmpeg (libavcodec, libavutil, libswscale).
-# Only LGPL builds of FFmpeg, linked dynamically. Decoding needs nothing from the GPL parts.
+# Provides the imported target kvmux::ffmpeg (libavcodec, libavformat, libavutil, libswscale).
+# Only LGPL builds of FFmpeg, linked dynamically. Neither decoding nor recording needs anything
+# from the GPL parts.
 #
 # Windows: unless KVMUX_FFMPEG_DIR names an unpacked build (with include/, lib/, bin/),
 # a prebuilt LGPL shared build is downloaded at configure time, for x64 or for ARM64.
@@ -41,13 +42,14 @@ if(WIN32)
 	endif()
 	target_include_directories(kvmux_ffmpeg INTERFACE ${KVMUX_FFMPEG_DIR}/include)
 	target_link_libraries(kvmux_ffmpeg INTERFACE
-		${KVMUX_FFMPEG_DIR}/lib/avcodec.lib ${KVMUX_FFMPEG_DIR}/lib/avutil.lib ${KVMUX_FFMPEG_DIR}/lib/swscale.lib)
+		${KVMUX_FFMPEG_DIR}/lib/avcodec.lib ${KVMUX_FFMPEG_DIR}/lib/avformat.lib ${KVMUX_FFMPEG_DIR}/lib/avutil.lib
+		${KVMUX_FFMPEG_DIR}/lib/swscale.lib)
 	file(GLOB KVMUX_FFMPEG_DLLS
-		${KVMUX_FFMPEG_DIR}/bin/avcodec-*.dll ${KVMUX_FFMPEG_DIR}/bin/avutil-*.dll
+		${KVMUX_FFMPEG_DIR}/bin/avcodec-*.dll ${KVMUX_FFMPEG_DIR}/bin/avformat-*.dll ${KVMUX_FFMPEG_DIR}/bin/avutil-*.dll
 		${KVMUX_FFMPEG_DIR}/bin/swscale-*.dll ${KVMUX_FFMPEG_DIR}/bin/swresample-*.dll)
 else()
 	find_package(PkgConfig REQUIRED)
-	pkg_check_modules(KVMUX_FFMPEG_PC REQUIRED IMPORTED_TARGET libavcodec libavutil libswscale)
+	pkg_check_modules(KVMUX_FFMPEG_PC REQUIRED IMPORTED_TARGET libavcodec libavformat libavutil libswscale)
 	target_link_libraries(kvmux_ffmpeg INTERFACE PkgConfig::KVMUX_FFMPEG_PC)
 	set(KVMUX_FFMPEG_DLLS "")
 endif()

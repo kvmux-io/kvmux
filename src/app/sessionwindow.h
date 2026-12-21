@@ -39,6 +39,8 @@ private:
 	void pasteClipboard();
 	void reconnect();
 	void updateControl();
+	void toggleRecording();
+	void updateRecording();
 	bool eventFilter(QObject *watched, QEvent *event) override;
 
 	QPointer<kvmux::Session> m_session;
@@ -51,6 +53,9 @@ private:
 	QAction *m_giveControl = nullptr;
 	QAction *m_relativeMouse = nullptr;
 	QLabel *m_captureHint = nullptr;
+	QAction *m_record = nullptr;
+	QLabel *m_recordBadge = nullptr;  // over the picture, so that full screen shows it too
+	QLabel *m_recordStatus = nullptr; // in the status line: how long, how large
 	VideoView *m_view = nullptr;
 	QLabel *m_status = nullptr;
 	QMenu *m_keysMenu = nullptr;

@@ -14,6 +14,11 @@
 #include "core/keymap.h"
 
 #include <QClipboard>
+#include <QDir>
+#include <QFileDialog>
+#include <QFileInfo>
+#include <QLocale>
+#include <QStandardPaths>
 #include <QGuiApplication>
 #include <QActionGroup>
 #include <QLabel>
@@ -68,6 +73,27 @@ SessionWindow::SessionWindow(Session *session, QWidget *parent)
 	m_status = new QLabel(this);
 	m_status->setObjectName(QStringLiteral("sessionStatus"));
 	statusBar()->addWidget(m_status, 1);
+	m_recordStatus = new QLabel(this);
+	m_recordStatus->setObjectName(QStringLiteral("recordStatus"));
+	m_recordStatus->setStyleSheet(QStringLiteral("QLabel { color: #e5484d; font-weight: 600; }"));
+	statusBar()->addPermanentWidget(m_recordStatus);
+	m_recordStatus->hide();
+	m_recordBadge = new QLabel(tr("\u25cf REC"), m_view);
+	m_recordBadge->setObjectName(QStringLiteral("recordBadge"));
+	m_recordBadge->setAttribute(Qt::WA_TransparentForMouseEvents);
+	m_recordBadge->setStyleSheet(QStringLiteral("QLabel { background: rgba(0, 0, 0, 170); color: #ff5a5f; font-weight: 600; padding: 3px 9px; border-radius: 5px; }"));
+	m_recordBadge->adjustSize();
+	m_recordBadge->hide();
+	Recorder *recorder = session->recorder();
+	connect(recorder, &Recorder::started, this, &SessionWindow::updateRecording);
+	connect(recorder, &Recorder::stopped, this, [this](const QString &file, const QString &error) {
+		updateRecording();
+		if (error.isEmpty())
+			statusBar()->showMessage(tr("Recording saved: %1").arg(QDir::toNativeSeparators(file)), 10000);
+		else
+			QMessageBox::warning(this, tr("Recording"), tr("The recording ended: %1").arg(error));
+	});
+	connect(m_view, &VideoView::devicePointerMoved, recorder, &Recorder::setPointerPosition);
 	buildMenus();
 
 	m_bar = new FullScreenBar(device->config().name, m_keysMenu, this);
@@ -183,6 +209,9 @@ SessionWindow::~SessionWindow()
 		return;
 	// The session can live on, for an agent: it must not call into a window that is going, and
 	// its pictures go back to system memory, where the agent reads them.
+	// A recording is the person's: it ends with their window.
+	m_session->recorder()->disconnect(this);
+	m_session->recorder()->stop();
 	m_session->disconnect(this);
 	m_device->disconnect(this);
 	m_feed->disconnect(this);
@@ -205,8 +234,10 @@ void SessionWindow::updateControl()
 
 bool SessionWindow::eventFilter(QObject *watched, QEvent *event)
 {
-	if (watched == m_view && event->type() == QEvent::Resize)
+	if (watched == m_view && event->type() == QEvent::Resize) {
 		m_banner->place();
+		m_recordBadge->move(m_view->width() - m_recordBadge->width() - 12, 12);
+	}
 	return QMainWindow::eventFilter(watched, event);
 }
 
@@ -225,6 +256,37 @@ void SessionWindow::buildMenus()
 			dialog->show(); // beside the picture: the machine's reaction is the point
 		});
 		media->setObjectName(QStringLiteral("virtualMedia"));
+	}
+	session->addSeparator();
+	m_record = session->addAction(tr("Start Recording..."), this, &SessionWindow::toggleRecording);
+	m_record->setObjectName(QStringLiteral("record"));
+	{
+		// For pictures kvmux compresses itself. A KVM's own video is saved as it arrives.
+		QMenu *quality = session->addMenu(tr("Recording Quality"));
+		quality->setToolTipsVisible(true);
+		auto *group = new QActionGroup(this);
+		const QString current = QSettings().value(QStringLiteral("record/quality"), QStringLiteral("standard")).toString();
+		const struct {
+			const char *name;
+			const char *title;
+			const char *tip;
+		} choices[] = {
+			{"standard", QT_TR_NOOP("Standard"), QT_TR_NOOP("Small files; fine for looking something up later")},
+			{"high", QT_TR_NOOP("High"), QT_TR_NOOP("Sharp text and clean movement; about three times the size")},
+			{"lossless", QT_TR_NOOP("Lossless"), QT_TR_NOOP("Every pixel as it was; very large files, .mkv only")},
+		};
+		for (const auto &choice : choices) {
+			QAction *action = quality->addAction(tr(choice.title));
+			action->setToolTip(tr(choice.tip));
+			action->setCheckable(true);
+			action->setChecked(current == QLatin1String(choice.name));
+			group->addAction(action);
+			const QString name = QLatin1String(choice.name);
+			connect(action, &QAction::triggered, this, [name] { QSettings().setValue(QStringLiteral("record/quality"), name); });
+		}
+		quality->addSeparator();
+		QAction *note = quality->addAction(tr("A KVM's own video is saved as it arrives"));
+		note->setEnabled(false);
 	}
 	session->addSeparator();
 	QAction *closeWindow = session->addAction(tr("Close"), this, &SessionWindow::close);
@@ -334,6 +396,64 @@ void SessionWindow::buildMenus()
 	}
 }
 
+void SessionWindow::toggleRecording()
+{
+	Recorder *recorder = m_session->recorder();
+	if (recorder->isRecording()) {
+		recorder->stop();
+		return;
+	}
+	QSettings settings;
+	Recorder::Quality quality = Recorder::Quality::Standard;
+	Recorder::qualityFromName(settings.value(QStringLiteral("record/quality")).toString(), &quality);
+	const QString folder = settings.value(QStringLiteral("record/folder"), QStandardPaths::writableLocation(QStandardPaths::MoviesLocation)).toString();
+	const QString kind = settings.value(QStringLiteral("record/kind"), QStringLiteral("mkv")).toString();
+	const QString mkv = tr("Matroska video (*.mkv)"), mp4 = tr("MP4 video (*.mp4)");
+	// Lossless fits only in Matroska; otherwise the kind used last comes first.
+	const bool mp4First = kind == QLatin1String("mp4") && quality != Recorder::Quality::Lossless;
+	QString chosen = mp4First ? mp4 : mkv;
+	const QString filters = quality == Recorder::Quality::Lossless ? mkv : mp4First ? mp4 + QStringLiteral(";;") + mkv : mkv + QStringLiteral(";;") + mp4;
+	m_view->releaseAllKeys();
+	QString path = QFileDialog::getSaveFileName(this, tr("Record %1").arg(m_device->config().name),
+		QDir(folder).filePath(Recorder::suggestedFileName(m_device->config().name, mp4First ? QStringLiteral("mp4") : QStringLiteral("mkv"))), filters, &chosen);
+	if (path.isEmpty())
+		return;
+	if (QFileInfo(path).suffix().isEmpty())
+		path += chosen == mp4 ? QStringLiteral(".mp4") : QStringLiteral(".mkv");
+	settings.setValue(QStringLiteral("record/folder"), QFileInfo(path).absolutePath());
+	settings.setValue(QStringLiteral("record/kind"), QFileInfo(path).suffix().toLower());
+	QString error;
+	if (!recorder->start({path, quality}, &error)) {
+		QMessageBox::warning(this, tr("Recording"), error);
+		return;
+	}
+	updateRecording();
+	m_view->setFocus();
+}
+
+// The marks of a running recording: the menu item, the badge over the picture, the status line.
+void SessionWindow::updateRecording()
+{
+	Recorder *recorder = m_session->recorder();
+	const bool on = recorder->isRecording();
+	m_record->setText(on ? tr("Stop Recording") : tr("Start Recording..."));
+	m_recordBadge->setVisible(on);
+	m_recordBadge->move(m_view->width() - m_recordBadge->width() - 12, 12);
+	m_recordBadge->raise();
+	m_recordStatus->setVisible(on);
+	if (!on)
+		return;
+	const qint64 seconds = recorder->elapsedMs() / 1000;
+	QString text = tr("\u25cf REC %1:%2").arg(seconds / 60, 2, 10, QLatin1Char('0')).arg(seconds % 60, 2, 10, QLatin1Char('0'));
+	if (recorder->bytesWritten() > 0)
+		text += QStringLiteral("  ") + QLocale().formattedDataSize(recorder->bytesWritten(), 1, QLocale::DataSizeSIFormat);
+	if (!recorder->description().isEmpty())
+		text += QStringLiteral("  ") + recorder->description();
+	else
+		text += tr("  waiting for the first picture");
+	m_recordStatus->setText(text);
+}
+
 void SessionWindow::askAboutCertificate(const QByteArray &sha256, const QString &details)
 {
 	if (sha256.isEmpty())
@@ -392,6 +512,8 @@ void SessionWindow::updateStatus()
 	}
 	m_lastFrames = stats.frames;
 	m_status->setText(text);
+	if (m_session->recorder()->isRecording())
+		updateRecording();
 }
 
 void SessionWindow::toggleFullScreen()

@@ -435,4 +435,5 @@ void VideoView::sendPendingMove()
 	if (sender() == &m_moveTimer)
 		m_moveTimer.start(); // more may follow: keep thinning
 	m_device->sendMouseMoveAbsolute(m_pendingMove.x(), m_pendingMove.y());
+	emit devicePointerMoved(m_pendingMove.x(), m_pendingMove.y());
 }

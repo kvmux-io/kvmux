@@ -1,8 +1,11 @@
 #!/bin/bash
 # SPDX-License-Identifier: Apache-2.0
 # Builds the FFmpeg that kvmux ships: an LGPL build (no --enable-gpl, no --enable-nonfree) with
-# only what kvmux uses, which is decoding H.264, H.265 and MJPEG, on the GPU where the system
-# has a way: VideoToolbox on macOS, VA-API on Linux, Direct3D 11 and DXVA2 on Windows.
+# only what kvmux uses. That is decoding H.264, H.265 and MJPEG, on the GPU where the system
+# has a way: VideoToolbox on macOS, VA-API on Linux, Direct3D 11 and DXVA2 on Windows. And for
+# recordings: writing Matroska and MP4 files, and compressing pictures with the system's own
+# H.264 encoder (VideoToolbox, VA-API, Media Foundation), with MPEG-4 where that is missing,
+# and with Ut Video for recordings that lose nothing. None of it needs the GPL parts.
 #
 #   ci-build-ffmpeg.sh PREFIX [x64|arm64]
 #
@@ -34,18 +37,20 @@ tar -xf "$work/ffmpeg.tar.xz" -C "$work"
 case "$(uname -s)" in
 Darwin)
 	jobs=$(sysctl -n hw.ncpu)
-	system=(--enable-videotoolbox --enable-hwaccel=h264_videotoolbox,hevc_videotoolbox --install-name-dir=@rpath)
+	system=(--enable-videotoolbox --enable-hwaccel=h264_videotoolbox,hevc_videotoolbox --enable-encoder=h264_videotoolbox
+		--install-name-dir=@rpath)
 	;;
 Linux)
 	jobs=$(nproc)
-	system=(--enable-vaapi --enable-libdrm --enable-hwaccel=h264_vaapi,hevc_vaapi,mjpeg_vaapi)
+	system=(--enable-vaapi --enable-libdrm --enable-hwaccel=h264_vaapi,hevc_vaapi,mjpeg_vaapi --enable-encoder=h264_vaapi)
 	;;
 MSYS*|MINGW*)
 	jobs=$(nproc)
 	# MSYS2 has a program named link of its own; Microsoft's must come first.
 	PATH="$(dirname "$(command -v cl)"):$PATH"
 	system=(--toolchain=msvc --target-os=win32 --enable-d3d11va --enable-dxva2
-		--enable-hwaccel=h264_d3d11va,h264_d3d11va2,hevc_d3d11va,hevc_d3d11va2,h264_dxva2,hevc_dxva2)
+		--enable-hwaccel=h264_d3d11va,h264_d3d11va2,hevc_d3d11va,hevc_d3d11va2,h264_dxva2,hevc_dxva2
+		--enable-mediafoundation --enable-encoder=h264_mf)
 	if [ "$arch" = arm64 ]; then
 		mkdir "$work/tools"
 		curl -fsSL "https://raw.githubusercontent.com/FFmpeg/gas-preprocessor/$gas_commit/gas-preprocessor.pl" -o "$work/tools/gas-preprocessor.pl"
@@ -66,9 +71,10 @@ cd "$work/ffmpeg-$version"
 ./configure --prefix="$prefix" \
 	--enable-shared --disable-static --disable-programs --disable-doc \
 	--disable-autodetect --disable-everything \
-	--disable-avformat --disable-avdevice --disable-avfilter --disable-swresample \
+	--disable-avdevice --disable-avfilter --disable-swresample \
 	--enable-swscale \
 	--enable-decoder=h264,hevc,mjpeg --enable-parser=h264,hevc,mjpeg \
+	--enable-muxer=matroska,mp4 --enable-protocol=file --enable-encoder=mpeg4,utvideo \
 	"${system[@]}" || { tail -40 ffbuild/config.log; exit 1; }
 make -j"$jobs"
 make install

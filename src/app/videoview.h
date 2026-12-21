@@ -54,6 +54,8 @@ signals:
 	void closeRequested();
 	void pointerMoved(const QPointF &position); // in this widget's coordinates
 	void pointerCaptureChanged(bool captured);
+	// Where the device's pointer was just sent, in 0..1 of the picture.
+	void devicePointerMoved(double x, double y);
 
 protected:
 	bool event(QEvent *event) override;

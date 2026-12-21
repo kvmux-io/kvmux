@@ -2,6 +2,7 @@
 #pragma once
 
 #include "core/device.h"
+#include "core/recorder.h"
 #include "core/videofeed.h"
 
 #include <QObject>
@@ -26,6 +27,8 @@ public:
 
 	Device *device() const { return m_device; }
 	VideoFeed *feed() { return &m_feed; }
+	// Records what the device shows, for whoever uses the session.
+	Recorder *recorder() { return &m_recorder; }
 	QString id() const { return m_device->config().id; }
 
 	Control control() const { return m_control; }
@@ -50,6 +53,7 @@ private:
 
 	Device *m_device = nullptr;
 	VideoFeed m_feed;
+	Recorder m_recorder;
 	Control m_control = Control::Person;
 	bool m_person = false;
 	bool m_agent = false;

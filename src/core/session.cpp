@@ -3,7 +3,7 @@
 
 namespace kvmux {
 
-Session::Session(Device *device, QObject *parent) : QObject(parent), m_device(device), m_feed(device)
+Session::Session(Device *device, QObject *parent) : QObject(parent), m_device(device), m_feed(device), m_recorder(device, &m_feed)
 {
 	device->setParent(this);
 	device->startVideo();
@@ -12,6 +12,7 @@ Session::Session(Device *device, QObject *parent) : QObject(parent), m_device(de
 
 Session::~Session()
 {
+	m_recorder.stop(); // the file is whole before the device goes
 	// In silence: the last state change would reach listeners that are already going.
 	m_device->blockSignals(true);
 	m_device->close();

@@ -8,6 +8,8 @@
 //   kvmux-cli devices                                                           list the saved ones
 //   kvmux-cli remove desk
 //   kvmux-cli snapshot --device desk --out shot.png      one picture of the screen
+//   kvmux-cli record --device desk --out desk.mkv        a video of the screen, until Ctrl+C
+//   kvmux-cli record --device desk --seconds 30 --quality high    (.mkv or .mp4; standard, high, lossless)
 //   kvmux-cli move 0.5 0.5 --device desk                 mouse to the middle of the picture
 //   kvmux-cli click 0.5 0.5 --device desk                move there, then a left click
 //   kvmux-cli tap e0 e2 4c --device desk                 keys together (hex HID usages): Ctrl+Alt+Delete
@@ -36,6 +38,7 @@
 #include "core/devicestore.h"
 #include "core/driverregistry.h"
 #include "core/mcp/mcphttp.h"
+#include "core/recorder.h"
 #include "core/secretstore.h"
 #include "core/tlstrust.h"
 #include "core/videofeed.h"
@@ -46,11 +49,16 @@
 #include <QTextStream>
 #include <QTimer>
 
+#include <atomic>
+#include <csignal>
+
 using namespace kvmux;
 
 namespace {
 
 QTextStream out(stdout), err(stderr);
+
+std::atomic<bool> interrupted{false}; // Ctrl+C: record ends its file before the program ends
 
 std::optional<DeviceConfig> findSaved(const DeviceStore &store, const QString &name)
 {
@@ -73,7 +81,7 @@ int argumentCount(const QString &command)
 		return -2;
 	if (command == QLatin1String("media"))
 		return -1;
-	if (command == QLatin1String("snapshot") || command == QLatin1String("latency") || command == QLatin1String("devices")
+	if (command == QLatin1String("snapshot") || command == QLatin1String("record") || command == QLatin1String("latency") || command == QLatin1String("devices")
 		|| command == QLatin1String("ports") || command == QLatin1String("actions")
 		|| command == QLatin1String("add") || command == QLatin1String("mcp") || command == QLatin1String("serve"))
 		return 1;
@@ -92,13 +100,15 @@ int main(int argc, char *argv[])
 	parser.setApplicationDescription(QStringLiteral("kvmux without windows."));
 	parser.addHelpOption();
 	parser.addPositionalArgument(QStringLiteral("command"),
-		QStringLiteral("devices | add | remove NAME | ports | media [insert NAME | share | eject | upload FILE | remove NAME] | actions | action NAME | snapshot | move X Y | click X Y | tap USAGE... | paste TEXT | latency | mcp | serve"));
+		QStringLiteral("devices | add | remove NAME | ports | media [insert NAME | share | eject | upload FILE | remove NAME] | actions | action NAME | snapshot | record | move X Y | click X Y | tap USAGE... | paste TEXT | latency | mcp | serve"));
 	addDeviceOptions(parser);
 	parser.addOptions({
 		{QStringLiteral("device"), QStringLiteral("A saved device, by name."), QStringLiteral("name")},
 		{QStringLiteral("name"), QStringLiteral("add: the name to save the device under."), QStringLiteral("name")},
 		{QStringLiteral("trust"), QStringLiteral("Trust the certificate the device shows, and remember it for a saved device.")},
-		{QStringLiteral("out"), QStringLiteral("Picture file to write (snapshot: default snapshot.png)."), QStringLiteral("path")},
+		{QStringLiteral("out"), QStringLiteral("Picture file to write (snapshot: default snapshot.png). record: the video file, .mkv or .mp4 (default: a name with the device and the time, .mkv)."), QStringLiteral("path")},
+		{QStringLiteral("seconds"), QStringLiteral("record: stop after this long (default: at Ctrl+C)."), QStringLiteral("s")},
+		{QStringLiteral("quality"), QStringLiteral("record: standard, high or lossless, for pictures compressed here (default: standard). A KVM's own video is saved as it arrives, whatever this says."), QStringLiteral("name"), QStringLiteral("standard")},
 		{QStringLiteral("settle"), QStringLiteral("After an input command, wait this long before the picture (default: 800 ms)."), QStringLiteral("ms"), QStringLiteral("800")},
 		{QStringLiteral("rounds"), QStringLiteral("latency: how many mouse moves to time (default: 20)."), QStringLiteral("n"), QStringLiteral("20")},
 		{QStringLiteral("frames"), QStringLiteral("snapshot: decode this many pictures before saving (default: 30)."), QStringLiteral("n"), QStringLiteral("30")},
@@ -233,6 +243,14 @@ int main(int argc, char *argv[])
 
 	const bool isSnapshot = command == QLatin1String("snapshot");
 	const bool isLatency = command == QLatin1String("latency");
+	const bool isRecord = command == QLatin1String("record");
+	Recorder::Quality quality = Recorder::Quality::Standard;
+	if (isRecord && !Recorder::qualityFromName(parser.value(QStringLiteral("quality")), &quality)) {
+		err << "--quality is standard, high or lossless" << Qt::endl;
+		return 2;
+	}
+	Recorder *recorder = nullptr; // record: made with the device
+	bool recordingStarted = false;
 	QString outPath = parser.value(QStringLiteral("out"));
 	if (outPath.isEmpty() && isSnapshot)
 		outPath = QStringLiteral("snapshot.png");
@@ -280,7 +298,7 @@ int main(int argc, char *argv[])
 	bool pictureSaved = false;
 
 	const auto onFrame = [&](bool screenIsQuiet) {
-		if (!feed || pictureSaved)
+		if (!feed || pictureSaved || isRecord)
 			return;
 		const VideoFrame frame = feed->latestFrame();
 		const VideoFeed::Stats stats = feed->stats();
@@ -419,6 +437,15 @@ int main(int argc, char *argv[])
 				} else {
 					device->refreshMedia();
 				}
+			} else if (state == Device::State::Connected && isRecord) {
+				if (recorder->isRecording())
+					return; // connected again
+				QString recordError;
+				const QString path = outPath.isEmpty() ? Recorder::suggestedFileName(device->config().name) : outPath;
+				if (!recorder->start({path, quality}, &recordError)) {
+					err << recordError << Qt::endl;
+					QCoreApplication::exit(2);
+				}
 			} else if (state == Device::State::Connected && !isSnapshot && !isLatency)
 				sendInput();
 		});
@@ -428,6 +455,33 @@ int main(int argc, char *argv[])
 			QCoreApplication::exit(1);
 		});
 		feed = new VideoFeed(device, device);
+		if (isRecord) {
+			recorder = new Recorder(device, feed, device);
+			QObject::connect(recorder, &Recorder::started, &app, [&](const QString &file) {
+				err << clock.elapsed() << " ms: recording to " << file << " (" << recorder->description() << ")" << Qt::endl;
+				if (recordingStarted)
+					return; // the recording went on in a new file
+				recordingStarted = true;
+				if (parser.isSet(QStringLiteral("seconds")))
+					QTimer::singleShot(qMax(1, int(parser.value(QStringLiteral("seconds")).toDouble() * 1000)), recorder, [&] { recorder->stop(); });
+			});
+			QObject::connect(recorder, &Recorder::stopped, &app, [&](const QString &file, const QString &recordError) {
+				if (!recordError.isEmpty()) {
+					err << recordError << Qt::endl;
+					QCoreApplication::exit(1);
+					return;
+				}
+				out << file << Qt::endl;
+				QCoreApplication::exit(0);
+			});
+			std::signal(SIGINT, [](int) { interrupted = true; });
+			auto *watch = new QTimer(recorder);
+			QObject::connect(watch, &QTimer::timeout, recorder, [&] {
+				if (interrupted)
+					recorder->stop();
+			});
+			watch->start(100);
+		}
 		QObject::connect(feed, &VideoFeed::frameReady, &app, [&] { onFrame(false); });
 		if (isLatency)
 			startLatencyTest(device, feed, qMax(1, parser.value(QStringLiteral("rounds")).toInt()));
@@ -436,6 +490,8 @@ int main(int argc, char *argv[])
 	};
 
 	QTimer::singleShot(parser.value(QStringLiteral("timeout")).toInt() * 1000, &app, [&] {
+		if (recordingStarted)
+			return; // the time limit is for getting a picture, not for the recording
 		const VideoFeed::Stats stats = feed ? feed->stats() : VideoFeed::Stats();
 		err << "Timed out: " << stats.frames << " pictures, " << stats.errors << " errors" << Qt::endl;
 		QCoreApplication::exit(1);
