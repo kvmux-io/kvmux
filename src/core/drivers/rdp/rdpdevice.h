@@ -16,6 +16,7 @@ struct RdpLink;
 // The device's address is the machine (rdp://pc.example, port 3389 unless given). User and
 // password are a Windows login; "DOMAIN\user" names a domain. Its settings ("extra"):
 //   width, height  the size of the remote desktop; 1920 x 1080 when empty
+//   sound          "off" leaves the sound at the machine's own speakers; otherwise it comes here
 //   clipboard      which way copied things go: "send" (to the remote desktop; the default),
 //                  "receive", "both" or "off"
 //   clipboard_images  what goes: text when empty, "yes" for pictures too, "files" for files too
@@ -47,6 +48,9 @@ public:
 	void setClipboardText(const QString &text) override;
 	void setClipboardImage(const QImage &image) override;
 	void setClipboardFiles(const QStringList &paths) override;
+
+protected:
+	void audioWantedChanged(bool wanted) override;
 
 private:
 	friend struct RdpLink;

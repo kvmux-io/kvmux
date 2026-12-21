@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "sessionwindow.h"
 
+#include "audioplayer.h"
+
 #include "actionsdialog.h"
 #include "certificateprompt.h"
 #include "mediadialog.h"
@@ -260,6 +262,14 @@ void SessionWindow::buildMenus()
 	session->addSeparator();
 	m_record = session->addAction(tr("Start Recording..."), this, &SessionWindow::toggleRecording);
 	m_record->setObjectName(QStringLiteral("record"));
+	m_record->setShortcut(QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_R)); // works in full screen too
+	if (m_device->capabilities().testFlag(Capability::Audio)) {
+		QAction *sound = session->addAction(tr("Record Sound"));
+		sound->setObjectName(QStringLiteral("recordSound"));
+		sound->setCheckable(true);
+		sound->setChecked(QSettings().value(QStringLiteral("record/sound"), true).toBool());
+		connect(sound, &QAction::toggled, this, [](bool on) { QSettings().setValue(QStringLiteral("record/sound"), on); });
+	}
 	{
 		// For pictures kvmux compresses itself. A KVM's own video is saved as it arrives.
 		QMenu *quality = session->addMenu(tr("Recording Quality"));
@@ -339,6 +349,21 @@ void SessionWindow::buildMenus()
 		QSettings().setValue(QStringLiteral("view/smallPointer"), on);
 		m_view->setSmallPointer(on);
 	});
+
+	if (m_device->capabilities().testFlag(Capability::Audio)) {
+		// The machine's sound, on this computer's speakers. Remembered for each device.
+		const QString key = QStringLiteral("sound/%1").arg(m_device->config().id);
+		m_audio = new AudioPlayer(m_device, this);
+		QAction *sound = view->addAction(tr("Sound"));
+		sound->setObjectName(QStringLiteral("sound"));
+		sound->setCheckable(true);
+		sound->setChecked(settings.value(key, true).toBool());
+		m_audio->setOn(sound->isChecked());
+		connect(sound, &QAction::toggled, this, [this, key](bool on) {
+			QSettings().setValue(key, on);
+			m_audio->setOn(on);
+		});
+	}
 
 	if (m_device->capabilities().testFlag(Capability::MouseRelative)) {
 		// Remembered for each device: it is the machine behind it that needs this or not.
@@ -423,7 +448,7 @@ void SessionWindow::toggleRecording()
 	settings.setValue(QStringLiteral("record/folder"), QFileInfo(path).absolutePath());
 	settings.setValue(QStringLiteral("record/kind"), QFileInfo(path).suffix().toLower());
 	QString error;
-	if (!recorder->start({path, quality}, &error)) {
+	if (!recorder->start({path, quality, settings.value(QStringLiteral("record/sound"), true).toBool()}, &error)) {
 		QMessageBox::warning(this, tr("Recording"), error);
 		return;
 	}

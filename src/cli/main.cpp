@@ -108,6 +108,7 @@ int main(int argc, char *argv[])
 		{QStringLiteral("trust"), QStringLiteral("Trust the certificate the device shows, and remember it for a saved device.")},
 		{QStringLiteral("out"), QStringLiteral("Picture file to write (snapshot: default snapshot.png). record: the video file, .mkv or .mp4 (default: a name with the device and the time, .mkv)."), QStringLiteral("path")},
 		{QStringLiteral("seconds"), QStringLiteral("record: stop after this long (default: at Ctrl+C)."), QStringLiteral("s")},
+		{QStringLiteral("no-sound"), QStringLiteral("record: leave the machine's sound out (default: it is recorded when the device has it).")},
 		{QStringLiteral("quality"), QStringLiteral("record: standard, high or lossless, for pictures compressed here (default: standard). A KVM's own video is saved as it arrives, whatever this says."), QStringLiteral("name"), QStringLiteral("standard")},
 		{QStringLiteral("settle"), QStringLiteral("After an input command, wait this long before the picture (default: 800 ms)."), QStringLiteral("ms"), QStringLiteral("800")},
 		{QStringLiteral("rounds"), QStringLiteral("latency: how many mouse moves to time (default: 20)."), QStringLiteral("n"), QStringLiteral("20")},
@@ -442,7 +443,7 @@ int main(int argc, char *argv[])
 					return; // connected again
 				QString recordError;
 				const QString path = outPath.isEmpty() ? Recorder::suggestedFileName(device->config().name) : outPath;
-				if (!recorder->start({path, quality}, &recordError)) {
+				if (!recorder->start({path, quality, !parser.isSet(QStringLiteral("no-sound"))}, &recordError)) {
 					err << recordError << Qt::endl;
 					QCoreApplication::exit(2);
 				}

@@ -134,8 +134,9 @@ QList<Encoder> encodersFor(Recorder::Quality quality)
 class Recorder::Writer {
 public:
 	struct Job {
-		enum class Kind { Packet, Frame, Stop } kind = Kind::Stop;
+		enum class Kind { Packet, Frame, Audio, Stop } kind = Kind::Stop;
 		VideoPacket packet;
+		AudioChunk audio;
 		VideoFrame frame;
 		QSize sizeHint;   // packets: the size of the pictures the decoder made of this stream
 		QImage pointer;   // frames: the mouse pointer to draw in, and where its top left goes
@@ -143,8 +144,8 @@ public:
 		qint64 ms = 0; // since the recording began
 	};
 
-	Writer(const QString &path, Quality quality, int frameRate, std::function<void()> notify)
-		: m_path(path), m_quality(quality), m_frameRate(frameRate), m_notify(std::move(notify)), m_thread([this] { run(); })
+	Writer(const QString &path, Quality quality, int frameRate, bool sound, std::function<void()> notify)
+		: m_path(path), m_quality(quality), m_frameRate(frameRate), m_sound(sound), m_notify(std::move(notify)), m_thread([this] { run(); })
 	{
 	}
 
@@ -213,7 +214,14 @@ private:
 				break;
 			if (m_failed)
 				continue; // nothing more can be written; the queue only empties
-			const bool ok = job.kind == Job::Kind::Packet ? writePacket(job) : writeFrame(job);
+			bool ok = true;
+			switch (job.kind) {
+			case Job::Kind::Packet: ok = writePacket(job) && soundUpTo(job.ms - kSoundWait); break;
+			case Job::Kind::Frame: ok = writeFrame(job) && soundUpTo(job.ms - kSoundWait); break;
+			case Job::Kind::Audio: ok = writeAudio(job); break;
+			case Job::Kind::Stop: break;
+			}
+			m_lastMs = job.ms;
 			if (!ok) {
 				m_failed = true;
 				closeFile();
@@ -257,6 +265,10 @@ private:
 			return false;
 		}
 		m_stream->time_base = {1, 1000};
+		if (m_sound && !openSound()) {
+			closeFile();
+			return false;
+		}
 		result = avio_open(&m_format->pb, path.constData(), AVIO_FLAG_WRITE);
 		if (result >= 0)
 			result = avformat_write_header(m_format, nullptr);
@@ -269,6 +281,8 @@ private:
 		m_lastPts = -1;
 		m_firstMs = -1;
 		m_lastFramePts = -1;
+		m_soundFrames = m_soundEncoded = 0;
+		m_soundPending.clear();
 		{
 			std::lock_guard lock(m_mutex);
 			m_file = name;
@@ -282,6 +296,16 @@ private:
 	{
 		if (m_encoder && m_headerWritten && !m_failed)
 			encode(nullptr); // what the encoder still holds
+		if (m_soundEncoder && m_headerWritten && !m_failed && m_firstMs >= 0) {
+			// Sound until the last picture, then what is left over and what the encoder holds.
+			soundUpTo(m_lastMs);
+			if (m_soundEncoder->frame_size > 0 && !m_soundPending.isEmpty())
+				m_soundPending.append(QByteArray(m_soundEncoder->frame_size * kAudioFrameBytes, '\0'));
+			encodeSound(true);
+		}
+		avcodec_free_context(&m_soundEncoder);
+		av_frame_free(&m_soundFrame);
+		m_soundStream = nullptr;
 		if (m_format && m_headerWritten)
 			av_write_trailer(m_format);
 		if (m_format && m_format->pb) {
@@ -395,6 +419,153 @@ private:
 		const bool ok = store(packet, {1, 1000});
 		av_packet_free(&packet);
 		return ok;
+	}
+
+	// The sound's stream and its encoder, before the file's header is written. A build without
+	// an encoder for it records without sound.
+	bool openSound()
+	{
+		const bool mkv = !m_path.endsWith(QLatin1String(".mp4"), Qt::CaseInsensitive);
+		const AVCodec *codec = nullptr;
+		if (m_quality == Quality::Lossless && mkv)
+			codec = avcodec_find_encoder(AV_CODEC_ID_PCM_S16LE);
+		if (!codec)
+			codec = avcodec_find_encoder(AV_CODEC_ID_AAC);
+		if (!codec && mkv)
+			codec = avcodec_find_encoder(AV_CODEC_ID_PCM_S16LE);
+		if (!codec) {
+			qCWarning(lcRecorder) << "This build has no sound encoder: recording without sound";
+			return true;
+		}
+		AVCodecContext *context = avcodec_alloc_context3(codec);
+		const bool aac = codec->id == AV_CODEC_ID_AAC;
+		context->sample_rate = kAudioRate;
+		context->sample_fmt = aac ? AV_SAMPLE_FMT_FLTP : AV_SAMPLE_FMT_S16;
+		av_channel_layout_default(&context->ch_layout, kAudioChannels);
+		context->time_base = {1, kAudioRate};
+		if (aac)
+			context->bit_rate = m_quality == Quality::Standard ? 160'000 : 256'000;
+		if (m_format->oformat->flags & AVFMT_GLOBALHEADER)
+			context->flags |= AV_CODEC_FLAG_GLOBAL_HEADER;
+		int result = avcodec_open2(context, codec, nullptr);
+		AVStream *stream = result >= 0 ? avformat_new_stream(m_format, nullptr) : nullptr;
+		if (stream)
+			result = avcodec_parameters_from_context(stream->codecpar, context);
+		if (result < 0 || !stream) {
+			qCWarning(lcRecorder).noquote() << "The sound encoder did not open: recording without sound:" << avError(result);
+			avcodec_free_context(&context);
+			return true;
+		}
+		stream->time_base = {1, kAudioRate};
+		m_soundEncoder = context;
+		m_soundStream = stream;
+		m_soundFrame = av_frame_alloc();
+		return true;
+	}
+
+	// Stores what the sound encoder has ready.
+	bool storeSound()
+	{
+		AVPacket *packet = av_packet_alloc();
+		bool ok = true;
+		while (ok && avcodec_receive_packet(m_soundEncoder, packet) >= 0) {
+			av_packet_rescale_ts(packet, m_soundEncoder->time_base, m_soundStream->time_base);
+			packet->stream_index = m_soundStream->index;
+			const int result = av_interleaved_write_frame(m_format, packet);
+			if (result < 0) {
+				fail(QStringLiteral("Writing the recording failed: %1").arg(avError(result)));
+				ok = false;
+			}
+			av_packet_unref(packet);
+		}
+		av_packet_free(&packet);
+		return ok;
+	}
+
+	// Compresses what is waiting, in pieces of the size the encoder takes. With last set, a
+	// rest that is no whole piece goes too where the encoder takes any size, and the encoder
+	// gives what it still holds.
+	bool encodeSound(bool last)
+	{
+		const bool anySize = m_soundEncoder->frame_size <= 0;
+		const int piece = anySize ? 1024 : m_soundEncoder->frame_size;
+		for (;;) {
+			const qsizetype have = m_soundPending.size() / kAudioFrameBytes;
+			int frames = 0;
+			if (have >= piece)
+				frames = piece;
+			else if (last && anySize && have > 0)
+				frames = int(have);
+			else
+				break;
+			av_frame_unref(m_soundFrame);
+			m_soundFrame->format = m_soundEncoder->sample_fmt;
+			m_soundFrame->sample_rate = kAudioRate;
+			av_channel_layout_copy(&m_soundFrame->ch_layout, &m_soundEncoder->ch_layout);
+			m_soundFrame->nb_samples = frames;
+			m_soundFrame->pts = m_soundEncoded;
+			if (av_frame_get_buffer(m_soundFrame, 0) < 0) {
+				fail(QStringLiteral("Out of memory"));
+				return false;
+			}
+			const auto *in = reinterpret_cast<const qint16 *>(m_soundPending.constData());
+			if (m_soundEncoder->sample_fmt == AV_SAMPLE_FMT_FLTP) {
+				auto *left = reinterpret_cast<float *>(m_soundFrame->data[0]);
+				auto *right = reinterpret_cast<float *>(m_soundFrame->data[1]);
+				for (int frame = 0; frame < frames; ++frame) {
+					left[frame] = in[frame * 2] / 32768.0f;
+					right[frame] = in[frame * 2 + 1] / 32768.0f;
+				}
+			} else {
+				memcpy(m_soundFrame->data[0], in, size_t(frames) * kAudioFrameBytes);
+			}
+			m_soundPending.remove(0, qsizetype(frames) * kAudioFrameBytes);
+			m_soundEncoded += frames;
+			const int result = avcodec_send_frame(m_soundEncoder, m_soundFrame);
+			if (result < 0) {
+				fail(QStringLiteral("Compressing the sound failed: %1").arg(avError(result)));
+				return false;
+			}
+			if (!storeSound())
+				return false;
+		}
+		if (!last)
+			return true;
+		avcodec_send_frame(m_soundEncoder, nullptr);
+		return storeSound();
+	}
+
+	// Fills the sound with silence up to this moment of the recording, where the machine sent
+	// none: a file's sound has no holes.
+	bool soundUpTo(qint64 ms)
+	{
+		if (!m_soundEncoder || !m_headerWritten || m_firstMs < 0)
+			return true;
+		const qint64 wanted = (ms - m_firstMs) * kAudioRate / 1000;
+		if (wanted <= m_soundFrames)
+			return true;
+		m_soundPending.append(QByteArray((wanted - m_soundFrames) * kAudioFrameBytes, '\0'));
+		m_soundFrames = wanted;
+		return encodeSound(false);
+	}
+
+	// A piece of the machine's sound. It belongs to the moment it arrived at, less its own
+	// length; when the sound so far ends earlier than that, silence fills the gap.
+	bool writeAudio(const Job &job)
+	{
+		if (!m_soundEncoder || !m_headerWritten || m_firstMs < 0)
+			return true; // no file yet: it begins with a picture
+		const qint64 frames = job.audio.samples.size() / kAudioFrameBytes;
+		const qint64 begins = (job.ms - m_firstMs) * kAudioRate / 1000 - frames;
+		if (begins + frames <= 0)
+			return true; // from before the file began
+		if (begins > m_soundFrames + kAudioRate * kSoundSlack / 1000) {
+			m_soundPending.append(QByteArray((begins - m_soundFrames) * kAudioFrameBytes, '\0'));
+			m_soundFrames = begins;
+		}
+		m_soundPending.append(job.audio.samples.constData(), frames * kAudioFrameBytes);
+		m_soundFrames += frames;
+		return encodeSound(false);
 	}
 
 	// Opens one encoder for pictures of this size, or says why not.
@@ -608,6 +779,7 @@ private:
 	const QString m_path;
 	const Quality m_quality;
 	const int m_frameRate;
+	const bool m_sound;
 	const std::function<void()> m_notify;
 
 	// Shared with the recorder's thread.
@@ -637,6 +809,16 @@ private:
 	SwsContext *m_scaler = nullptr;
 	qint64 m_lastFramePts = -1;
 	double m_lastArrival = 0, m_evenTime = 0, m_pace = 1000.0 / 60;
+	// Sound: a piece that arrives up to kSoundSlack ms late joins the one before; silence is
+	// filled in only kSoundWait ms behind the pictures, so that it never takes a late piece's place.
+	static constexpr qint64 kSoundSlack = 150, kSoundWait = 1000;
+	AVCodecContext *m_soundEncoder = nullptr;
+	AVStream *m_soundStream = nullptr;
+	AVFrame *m_soundFrame = nullptr;
+	QByteArray m_soundPending; // not yet a whole piece for the encoder
+	qint64 m_soundFrames = 0;  // of this file, taken in so far: where the next piece begins
+	qint64 m_soundEncoded = 0; // of them, handed to the encoder
+	qint64 m_lastMs = 0;       // the newest job's time
 
 	std::thread m_thread; // last: it starts in the constructor and uses the rest
 };
@@ -645,6 +827,7 @@ Recorder::Recorder(Device *device, VideoFeed *feed, QObject *parent) : QObject(p
 {
 	connect(device, &Device::videoPacket, this, &Recorder::onPacket);
 	connect(device, &Device::videoFrame, this, &Recorder::onFrame);
+	connect(device, &Device::audioChunk, this, &Recorder::onAudio);
 	connect(device, &Device::pointerShapeChanged, this, [this](const QImage &shape, const QPoint &hotSpot) {
 		m_pointer = shape;
 		m_pointerHotSpot = hotSpot;
@@ -739,7 +922,10 @@ bool Recorder::start(const Options &options, QString *error)
 	m_lastQueuedAt = -m_frameInterval;
 	m_clock.start();
 	// The writer tells of news from its own thread: it is read here, in this one.
-	m_writer = std::make_unique<Writer>(m_file, options.quality, frameRate,
+	m_sound = options.sound && m_device->capabilities().testFlag(Capability::Audio);
+	if (m_sound)
+		m_device->retainAudio();
+	m_writer = std::make_unique<Writer>(m_file, options.quality, frameRate, m_sound,
 		[this] { QMetaObject::invokeMethod(this, &Recorder::onWriterEvent, Qt::QueuedConnection); });
 
 	// A screen that is still sends nothing more: start with what is on it now.
@@ -769,6 +955,9 @@ void Recorder::stop()
 		m_file = written;
 	m_writer.reset();
 	m_latest = {};
+	if (m_sound)
+		m_device->releaseAudio();
+	m_sound = false;
 	emit stopped(m_file, nothing ? tr("No picture arrived, so nothing was recorded") : error);
 }
 
@@ -807,6 +996,17 @@ void Recorder::onPacket(const VideoPacket &packet)
 		if (decoded.isValid())
 			job.sizeHint = QSize(decoded.width(), decoded.height());
 	}
+	m_writer->push(std::move(job));
+}
+
+void Recorder::onAudio(const AudioChunk &chunk)
+{
+	if (!m_writer || !m_sound || chunk.samples.isEmpty())
+		return;
+	Writer::Job job;
+	job.kind = Writer::Job::Kind::Audio;
+	job.audio = chunk;
+	job.ms = m_clock.elapsed();
 	m_writer->push(std::move(job));
 }
 

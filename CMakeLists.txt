@@ -25,13 +25,16 @@ endif()
 set(KVMUX_QT_CORE_MODULES Core Gui Network WebSockets)
 # GuiPrivate is Qt GUI's own drawing interface (QRhi), which the picture is drawn with: the same
 # library and licence as Gui, with headers that can change between Qt versions.
-set(KVMUX_QT_APP_MODULES Widgets GuiPrivate)
+# Multimedia plays the machines' sound, through its own sound output only: its FFmpeg plugin
+# (pictures and files) is not used and not shipped.
+set(KVMUX_QT_APP_MODULES Widgets GuiPrivate Multimedia)
 find_package(Qt6 6.12 REQUIRED COMPONENTS ${KVMUX_QT_CORE_MODULES} ${KVMUX_QT_APP_MODULES})
 qt_standard_project_setup()
 
 include(cmake/FFmpeg.cmake)
 include(cmake/QtKeychain.cmake)
 include(cmake/FreeRDP.cmake)
+include(cmake/WebRTC.cmake)
 include(cmake/Zlib.cmake)
 include(cmake/WindowsResources.cmake)
 

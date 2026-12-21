@@ -45,6 +45,13 @@ public:
 	virtual void startVideo();
 	virtual void stopVideo();
 
+	// Sound (Capability::Audio). Everyone who wants the machine's sound holds it with
+	// retainAudio() until releaseAudio(); while somebody does, it comes in audioChunk(). A
+	// device that has no sound now (nothing plays, nothing is plugged in) sends nothing.
+	void retainAudio();
+	void releaseAudio();
+	bool audioWanted() const { return m_audioUsers > 0; }
+
 	virtual void sendKey(quint16 hidUsage, bool down);
 	virtual void sendMouseMoveAbsolute(double x, double y); // 0..1 of the picture, from top left
 	virtual void sendMouseMoveRelative(int dx, int dy);
@@ -93,6 +100,7 @@ signals:
 	void videoPacket(const kvmux::VideoPacket &packet);
 	void videoFrame(const kvmux::VideoFrame &frame);
 	void videoReset(); // the stream starts anew (a new resolution, a new source)
+	void audioChunk(const kvmux::AudioChunk &chunk);
 	void portsChanged();
 	void clipboardTextReceived(const QString &text);
 	void clipboardImageReceived(const QImage &image);
@@ -112,6 +120,9 @@ signals:
 
 protected:
 	void setState(State state, const QString &message = {});
+	// The first holder of the sound came, or the last one left. For a driver that has
+	// something to open or close for it; audioWanted() tells the rest.
+	virtual void audioWantedChanged(bool wanted);
 
 	// For a driver's sslErrors handlers. True: the errors are only about the certificate this
 	// device is trusted with, so ignore them. False: the connection must fail; the first time
@@ -125,6 +136,7 @@ private:
 	State m_state = State::Disconnected;
 	QString m_stateMessage;
 	bool m_certificateRejected = false;
+	int m_audioUsers = 0;
 };
 
 } // namespace kvmux

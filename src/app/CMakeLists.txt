@@ -9,6 +9,7 @@ qt_add_executable(kvmux WIN32 MACOSX_BUNDLE
 	certificateprompt.h certificateprompt.cpp
 	sessionwindow.h sessionwindow.cpp
 	videoview.h videoview.cpp
+	audioplayer.h audioplayer.cpp
 	controlbanner.h controlbanner.cpp
 	theme.h theme.cpp
 	brand.h brand.cpp
@@ -23,7 +24,7 @@ set_target_properties(kvmux PROPERTIES
 	MACOSX_BUNDLE_GUI_IDENTIFIER io.kvmux.kvmux
 	MACOSX_BUNDLE_SHORT_VERSION_STRING ${PROJECT_VERSION}
 	MACOSX_BUNDLE_BUNDLE_VERSION ${PROJECT_VERSION})
-target_link_libraries(kvmux PRIVATE kvmux_core Qt6::Widgets Qt6::GuiPrivate)
+target_link_libraries(kvmux PRIVATE kvmux_core Qt6::Widgets Qt6::GuiPrivate Qt6::Multimedia)
 if(WIN32)
 	target_sources(kvmux PRIVATE gpuimport_d3d11.cpp)
 	target_link_libraries(kvmux PRIVATE d3d11 dxgi)

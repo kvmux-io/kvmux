@@ -21,6 +21,10 @@ namespace kvmux {
 // desktop) has them compressed here, with the system's H.264 encoder where there is one and
 // MPEG-4 otherwise; the quality says how many bits that may cost.
 //
+// The machine's sound goes into the file too, when the device has it (Capability::Audio) and
+// the options ask for it: as AAC, or untouched in a lossless recording. Where the machine is
+// silent, so is the file.
+//
 // A file holds pictures of one size. When the size changes, the recording goes on in a new
 // file, with a number added to the name.
 //
@@ -38,6 +42,7 @@ public:
 	struct Options {
 		QString path; // ends in .mkv or .mp4
 		Quality quality = Quality::Standard;
+		bool sound = true; // record the machine's sound, when the device has it
 	};
 
 	Recorder(Device *device, VideoFeed *feed, QObject *parent = nullptr);
@@ -78,6 +83,7 @@ private:
 
 	void onPacket(const VideoPacket &packet);
 	void onFrame(const VideoFrame &frame);
+	void onAudio(const AudioChunk &chunk);
 	void queueFrame();
 	void onWriterEvent();
 
@@ -94,6 +100,7 @@ private:
 	qint64 m_lastQueuedAt = 0;
 	int m_frameInterval = 33;
 	bool m_compressed = false; // the device sends packets: they are what is recorded
+	bool m_sound = false;      // this recording holds the device's sound
 	QImage m_pointer;
 	QPoint m_pointerHotSpot;
 	QPointF m_pointerAt{-1, -1};

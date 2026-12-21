@@ -8,6 +8,7 @@ qt_add_library(kvmux_core STATIC
 	videoframe.h videoframe.cpp
 	videodecoder.h videodecoder.cpp
 	videofeed.h videofeed.cpp
+	audio.h audio.cpp
 	recorder.h recorder.cpp
 	session.h session.cpp
 	sessionmanager.h sessionmanager.cpp
@@ -34,7 +35,15 @@ if(KVMUX_HAVE_RDP)
 	target_compile_definitions(kvmux_core PRIVATE KVMUX_HAVE_RDP)
 	target_link_libraries(kvmux_core PRIVATE kvmux::freerdp)
 endif()
+if(KVMUX_HAVE_WEBRTC)
+	target_sources(kvmux_core PRIVATE drivers/glkvm/janusaudio.h drivers/glkvm/janusaudio.cpp)
+	target_compile_definitions(kvmux_core PRIVATE KVMUX_HAVE_WEBRTC)
+	target_link_libraries(kvmux_core PRIVATE kvmux::webrtc)
+endif()
 target_include_directories(kvmux_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/..)
+if(KVMUX_ZLIB_INCLUDE)
+	target_include_directories(kvmux_core BEFORE PRIVATE ${KVMUX_ZLIB_INCLUDE})
+endif()
 target_link_libraries(kvmux_core
 	PUBLIC Qt6::Core Qt6::Gui Qt6::Network Qt6::WebSockets
 	PRIVATE kvmux::ffmpeg kvmux::keychain kvmux::zlib)

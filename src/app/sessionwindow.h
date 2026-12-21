@@ -8,6 +8,7 @@
 #include <QMainWindow>
 #include <QPointer>
 
+class AudioPlayer;
 class ControlBanner;
 class FullScreenBar;
 class QLabel;
@@ -52,6 +53,7 @@ private:
 	ControlBanner *m_banner = nullptr;
 	QAction *m_giveControl = nullptr;
 	QAction *m_relativeMouse = nullptr;
+	AudioPlayer *m_audio = nullptr; // only for a device with sound
 	QLabel *m_captureHint = nullptr;
 	QAction *m_record = nullptr;
 	QLabel *m_recordBadge = nullptr;  // over the picture, so that full screen shows it too

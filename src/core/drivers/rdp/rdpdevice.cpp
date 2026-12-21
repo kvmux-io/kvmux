@@ -5,6 +5,7 @@
 
 #include "core/drivers/rdp/rdpdevice.h"
 
+#include "core/audio.h"
 #include "core/keymap.h"
 #include "core/tlstrust.h"
 
@@ -29,11 +30,17 @@
 #include <deque>
 #include <mutex>
 #include <thread>
+#include <vector>
 
 #include <freerdp/client.h>
+#include <freerdp/addin.h>
+#include <freerdp/channels/rdpsnd.h>
+#include <freerdp/client/channels.h>
 #include <freerdp/client/cliprdr.h>
 #include <freerdp/client/cmdline.h>
+#include <freerdp/client/rdpsnd.h>
 #include <freerdp/freerdp.h>
+#include <freerdp/codec/audio.h>
 #include <freerdp/codec/color.h>
 #include <freerdp/gdi/gdi.h>
 #include <freerdp/graphics.h>
@@ -274,6 +281,7 @@ struct RdpLink : std::enable_shared_from_this<RdpLink> {
 	std::atomic<bool> videoWanted{false};
 	std::atomic<bool> framePending{false}; // a picture is on its way to the device's thread
 	std::atomic<bool> refresh{false};      // the device wants the picture as it is now
+	std::atomic<bool> audioWanted{false};  // somebody listens: the sound goes on to the device
 	QString clipboardText;                 // this computer's, under the mutex
 	QByteArray clipboardImage;             // the same, a picture as CF_DIB
 	QStringList clipboardPaths;            // the same, files and folders; one of the three at most
@@ -285,7 +293,8 @@ struct RdpLink : std::enable_shared_from_this<RdpLink> {
 	bool dirty = false;
 	QElapsedTimer sinceFrame;
 	quint16 mouseX = 0, mouseY = 0;
-	bool clipboardSends = true, clipboardReceives = false; // from the device's settings
+	bool sound = true;                                     // from the device's settings: the sound comes here
+	bool clipboardSends = true, clipboardReceives = false; // the same
 	bool clipboardImages = false;                          // pictures too, not only text
 	bool clipboardFiles = false;                           // and files
 	qint64 fetchLimit = 0;                                 // the largest copy to fetch, in bytes; 0: any
@@ -369,6 +378,82 @@ struct RdpLink : std::enable_shared_from_this<RdpLink> {
 		const char *subject, const char *issuer, const char *fingerprint, const char *oldSubject,
 		const char *oldIssuer, const char *oldFingerprint, DWORD flags);
 };
+
+// The sound channel. FreeRDP's own channel speaks with the server and unpacks what is
+// compressed; what it then has to play goes to a "device" it loads by name. This is one, named
+// kvmux, which plays nothing itself: it hands the sound on to the device's thread.
+namespace {
+
+constexpr char kSoundSystem[] = "kvmux";
+
+struct RdpSound {
+	rdpsndDevicePlugin plugin = {}; // must be first: FreeRDP knows only this part
+	RdpLink *link = nullptr;
+	AudioResampler resampler;
+	int channels = 2;
+	std::vector<qint16> samples;
+};
+
+BOOL soundFormatSupported(rdpsndDevicePlugin *, const AUDIO_FORMAT *format)
+{
+	return format->wFormatTag == WAVE_FORMAT_PCM && format->wBitsPerSample == 16
+		&& (format->nChannels == 1 || format->nChannels == 2) && format->nSamplesPerSec >= 8000;
+}
+
+BOOL soundOpen(rdpsndDevicePlugin *plugin, const AUDIO_FORMAT *format, UINT32)
+{
+	if (!soundFormatSupported(plugin, format))
+		return FALSE;
+	auto *sound = reinterpret_cast<RdpSound *>(plugin);
+	sound->channels = format->nChannels;
+	sound->resampler.reset(int(format->nSamplesPerSec), format->nChannels);
+	return TRUE;
+}
+
+UINT soundPlay(rdpsndDevicePlugin *plugin, const BYTE *data, size_t size)
+{
+	auto *sound = reinterpret_cast<RdpSound *>(plugin);
+	if (!sound->link->audioWanted)
+		return 0;
+	const size_t frames = size / (2 * size_t(sound->channels));
+	sound->samples.resize(frames * size_t(sound->channels));
+	memcpy(sound->samples.data(), data, sound->samples.size() * 2); // the server's bytes may lie anywhere
+	const AudioChunk chunk = sound->resampler.convert(sound->samples.data(), qsizetype(frames));
+	sound->link->post([chunk](RdpDevice *device) {
+		if (device->audioWanted())
+			emit device->audioChunk(chunk);
+	});
+	return 0; // how long until it is heard, in ms, as far as this side knows
+}
+
+UINT VCAPITYPE soundEntry(PFREERDP_RDPSND_DEVICE_ENTRY_POINTS points)
+{
+	rdpContext *context = freerdp_rdpsnd_get_context(points->rdpsnd);
+	if (!context)
+		return ERROR_INTERNAL_ERROR;
+	auto *sound = new RdpSound;
+	sound->link = RdpLink::of(context);
+	sound->plugin.FormatSupported = soundFormatSupported;
+	sound->plugin.Open = soundOpen;
+	sound->plugin.GetVolume = [](rdpsndDevicePlugin *) -> UINT32 { return 0xFFFFFFFF; };
+	sound->plugin.SetVolume = [](rdpsndDevicePlugin *, UINT32) -> BOOL { return TRUE; };
+	sound->plugin.Play = soundPlay;
+	sound->plugin.Close = [](rdpsndDevicePlugin *) {};
+	sound->plugin.Free = [](rdpsndDevicePlugin *plugin) { delete reinterpret_cast<RdpSound *>(plugin); };
+	points->pRegisterRdpsndDevice(points->rdpsnd, &sound->plugin);
+	return CHANNEL_RC_OK;
+}
+
+// FreeRDP asks one function for every part it loads by name. This one answers for the sound
+// device above and leaves the rest to FreeRDP's own.
+PVIRTUALCHANNELENTRY loadAddin(LPCSTR name, LPCSTR subsystem, LPCSTR type, DWORD flags)
+{
+	if (name && subsystem && strcmp(name, RDPSND_CHANNEL_NAME) == 0 && strcmp(subsystem, kSoundSystem) == 0)
+		return reinterpret_cast<PVIRTUALCHANNELENTRY>(soundEntry);
+	return freerdp_channels_load_static_addin_entry(name, subsystem, type, flags);
+}
+
+} // namespace
 
 BOOL RdpLink::clientNew(freerdp *instance, rdpContext *)
 {
@@ -878,7 +963,14 @@ bool RdpLink::configure(rdpSettings *settings)
 	if (!config.id.isEmpty())
 		QDir(clipboardFolder()).removeRecursively();
 	ok = ok && freerdp_settings_set_bool(settings, FreeRDP_RedirectClipboard, clipboardSends || clipboardReceives ? TRUE : FALSE);
-	ok = ok && freerdp_settings_set_bool(settings, FreeRDP_AudioPlayback, FALSE);
+	// The sound comes here, through the channel's old and new form, each with kvmux's player;
+	// with "sound" set to "off" it stays at the machine's own speakers.
+	sound = config.extra.value(QStringLiteral("sound")).toString().trimmed().toLower() != QLatin1String("off");
+	if (sound) {
+		const char *const channel[] = {RDPSND_CHANNEL_NAME, "sys:kvmux"};
+		ok = ok && freerdp_client_add_static_channel(settings, 2, channel) && freerdp_client_add_dynamic_channel(settings, 2, channel);
+	}
+	ok = ok && freerdp_settings_set_bool(settings, FreeRDP_AudioPlayback, sound ? TRUE : FALSE);
 	ok = ok && freerdp_settings_set_bool(settings, FreeRDP_CertificateCallbackPreferPEM, TRUE);
 	ok = ok && freerdp_settings_set_bool(settings, FreeRDP_IgnoreCertificate, config.verifyTls ? FALSE : TRUE);
 	return ok;
@@ -993,6 +1085,8 @@ void RdpLink::run()
 		return;
 	}
 	reinterpret_cast<RdpContext *>(made)->link = this;
+	// Every new context sets FreeRDP's own function again, so this follows each one.
+	freerdp_register_addin_provider(loadAddin, 0);
 	{
 		std::lock_guard lock(mutex);
 		live = made; // from here, the device can abort the connection
@@ -1056,7 +1150,16 @@ RdpDevice::~RdpDevice()
 
 Capabilities RdpDevice::capabilities() const
 {
-	return Capability::Video | Capability::Keyboard | Capability::MouseAbsolute | Capability::PasteText | Capability::Clipboard;
+	Capabilities can = Capability::Video | Capability::Keyboard | Capability::MouseAbsolute | Capability::PasteText | Capability::Clipboard;
+	if (config().extra.value(QStringLiteral("sound")).toString().trimmed().toLower() != QLatin1String("off"))
+		can |= Capability::Audio;
+	return can;
+}
+
+void RdpDevice::audioWantedChanged(bool wanted)
+{
+	if (m_link)
+		m_link->audioWanted = wanted;
 }
 
 void RdpDevice::open()
@@ -1072,6 +1175,7 @@ void RdpDevice::open()
 	m_link->config = config();
 	m_link->device = this;
 	m_link->videoWanted = m_videoWanted;
+	m_link->audioWanted = audioWanted();
 	m_link->clipboardText = m_clipboardText;
 	m_link->clipboardImage = m_clipboardImage;
 	m_link->clipboardPaths = m_clipboardPaths;

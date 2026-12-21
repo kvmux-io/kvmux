@@ -10,3 +10,5 @@ Its builds use these libraries, each under its own licence:
 - zlib (Zlib)
 - FreeRDP (Apache-2.0), in builds with the RDP driver, and with it OpenSSL (Apache-2.0)
   and, on Windows, cJSON (MIT)
+- libdatachannel (MPL-2.0), in builds with sound from KVMs, and with it libjuice (MPL-2.0),
+  libSRTP (BSD-3-Clause), usrsctp (BSD-3-Clause) and plog (MIT)

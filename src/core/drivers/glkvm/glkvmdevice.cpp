@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "core/drivers/glkvm/glkvmdevice.h"
 
+#ifdef KVMUX_HAVE_WEBRTC
+#include "core/drivers/glkvm/janusaudio.h"
+#endif
+
 #include "core/tlstrust.h"
 
 #include <QCoreApplication>
@@ -13,6 +17,7 @@
 #include <QSslError>
 #include <QUrlQuery>
 #include <QWebSocket>
+#include <QWebSocketHandshakeOptions>
 
 Q_LOGGING_CATEGORY(lcGlkvm, "kvmux.glkvm")
 
@@ -39,6 +44,10 @@ QString buttonName(MouseButton button)
 GlkvmDevice::GlkvmDevice(const DeviceConfig &config, QObject *parent)
 	: Device(config, parent), m_network(new QNetworkAccessManager(this))
 {
+	// Sound that ended by itself is asked for again after a while, as long as it is wanted.
+	m_audioRetry.setSingleShot(true);
+	m_audioRetry.setInterval(5000);
+	connect(&m_audioRetry, &QTimer::timeout, this, &GlkvmDevice::startAudio);
 	m_heartbeat.setInterval(1000);
 	connect(&m_heartbeat, &QTimer::timeout, this, [this] {
 		for (QWebSocket *socket : {m_session, m_media}) {
@@ -55,8 +64,58 @@ GlkvmDevice::~GlkvmDevice()
 
 Capabilities GlkvmDevice::capabilities() const
 {
-	return Capability::Video | Capability::Keyboard | Capability::MouseAbsolute | Capability::MouseRelative
+	Capabilities can = Capability::Video | Capability::Keyboard | Capability::MouseAbsolute | Capability::MouseRelative
 		| Capability::PasteText | Capability::VirtualMedia;
+#ifdef KVMUX_HAVE_WEBRTC
+	can |= Capability::Audio;
+#endif
+	return can;
+}
+
+void GlkvmDevice::audioWantedChanged(bool wanted)
+{
+	if (wanted)
+		startAudio();
+	else
+		stopAudio();
+}
+
+// The sound has a connection of its own, which lives only while somebody listens. Its
+// troubles are not the device's: the picture and the keyboard go on without it.
+void GlkvmDevice::startAudio()
+{
+#ifdef KVMUX_HAVE_WEBRTC
+	if (m_audio || !audioWanted() || state() != State::Connected)
+		return;
+	auto *socket = new QWebSocket(QString(), QWebSocketProtocol::VersionLatest, this);
+	connect(socket, &QWebSocket::sslErrors, this, [this, socket](const QList<QSslError> &errors) {
+		if (acceptTlsErrors(errors))
+			socket->ignoreSslErrors();
+	});
+	QNetworkRequest request(apiUrl(QStringLiteral("/janus/ws"), true));
+	request.setRawHeader("Cookie", "auth_token=" + m_token);
+	QWebSocketHandshakeOptions options;
+	options.setSubprotocols({QStringLiteral("janus-protocol")});
+	socket->open(request, options);
+	m_audio = new JanusAudio(socket, this);
+	connect(m_audio, &JanusAudio::audioChunk, this, &Device::audioChunk);
+	connect(m_audio, &JanusAudio::failed, this, [this](const QString &message) {
+		qCInfo(lcGlkvm).noquote() << config().name << "sound:" << message;
+		m_audio->deleteLater();
+		m_audio = nullptr;
+		if (audioWanted() && state() == State::Connected)
+			m_audioRetry.start();
+	});
+#endif
+}
+
+void GlkvmDevice::stopAudio()
+{
+	m_audioRetry.stop();
+#ifdef KVMUX_HAVE_WEBRTC
+	delete m_audio;
+#endif
+	m_audio = nullptr;
 }
 
 QUrl GlkvmDevice::apiUrl(const QString &path, bool webSocket) const
@@ -82,6 +141,7 @@ void GlkvmDevice::allowSelfSigned(QNetworkReply *reply)
 void GlkvmDevice::fail(const QString &message)
 {
 	qCWarning(lcGlkvm).noquote() << config().name << message;
+	stopAudio();
 	m_heartbeat.stop();
 	for (QWebSocket **socket : {&m_session, &m_media}) {
 		if (*socket) {
@@ -171,6 +231,7 @@ void GlkvmDevice::openSession()
 	connect(m_session, &QWebSocket::connected, this, [this] {
 		m_heartbeat.start();
 		setState(State::Connected);
+		startAudio();
 		if (m_videoWanted)
 			openMedia();
 	});
@@ -218,6 +279,7 @@ void GlkvmDevice::close()
 		connect(reply, &QNetworkReply::finished, network, &QObject::deleteLater);
 	}
 	m_videoWanted = false;
+	stopAudio();
 	m_heartbeat.stop();
 	for (QWebSocket **socket : {&m_session, &m_media}) {
 		if (*socket) {

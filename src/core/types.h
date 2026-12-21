@@ -35,6 +35,15 @@ inline Codec annexBCodec(const QByteArray &keyFrame)
 	return (first & 0x81) == 0 && type >= 32 && type <= 35 && second == 1 ? Codec::H265 : Codec::H264;
 }
 
+// A piece of the machine's sound, as every driver delivers it: 48000 samples a second, two
+// channels, signed 16-bit samples in this computer's byte order, left and right in turn.
+struct AudioChunk {
+	QByteArray samples;
+};
+constexpr int kAudioRate = 48000;
+constexpr int kAudioChannels = 2;
+constexpr int kAudioFrameBytes = 4; // one sample of both channels
+
 enum class MouseButton { Left, Right, Middle, Back, Forward };
 
 // What a device can do. A front end offers only what is set.
@@ -48,6 +57,7 @@ enum class Capability {
 	Power = 1 << 6,
 	Clipboard = 1 << 8,    // the machine's clipboard can be shared with this computer's
 	VirtualMedia = 1 << 7, // a drive the device shows to the machine, from image files it stores
+	Audio = 1 << 9,        // the machine's sound can be heard here
 };
 Q_DECLARE_FLAGS(Capabilities, Capability)
 Q_DECLARE_OPERATORS_FOR_FLAGS(Capabilities)
@@ -124,3 +134,4 @@ struct DeviceConfig {
 } // namespace kvmux
 
 Q_DECLARE_METATYPE(kvmux::VideoPacket)
+Q_DECLARE_METATYPE(kvmux::AudioChunk)

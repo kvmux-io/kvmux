@@ -18,6 +18,19 @@ void Device::sendKey(quint16, bool) {}
 void Device::sendMouseMoveAbsolute(double, double) {}
 void Device::sendMouseMoveRelative(int, int) {}
 void Device::setMouseRelative(bool) {}
+void Device::audioWantedChanged(bool) {}
+
+void Device::retainAudio()
+{
+	if (++m_audioUsers == 1)
+		audioWantedChanged(true);
+}
+
+void Device::releaseAudio()
+{
+	if (m_audioUsers > 0 && --m_audioUsers == 0)
+		audioWantedChanged(false);
+}
 void Device::sendMouseButton(MouseButton, bool) {}
 void Device::sendMouseWheel(int, int) {}
 void Device::pasteText(const QString &) {}

@@ -5,7 +5,9 @@
 # has a way: VideoToolbox on macOS, VA-API on Linux, Direct3D 11 and DXVA2 on Windows. And for
 # recordings: writing Matroska and MP4 files, and compressing pictures with the system's own
 # H.264 encoder (VideoToolbox, VA-API, Media Foundation), with MPEG-4 where that is missing,
-# and with Ut Video for recordings that lose nothing. None of it needs the GPL parts.
+# and with Ut Video for recordings that lose nothing. And sound: decoding Opus, which KVMs
+# send (FFmpeg's decoder for it needs libswresample), and AAC or plain samples for recordings.
+# None of it needs the GPL parts.
 #
 #   ci-build-ffmpeg.sh PREFIX [x64|arm64]
 #
@@ -71,10 +73,10 @@ cd "$work/ffmpeg-$version"
 ./configure --prefix="$prefix" \
 	--enable-shared --disable-static --disable-programs --disable-doc \
 	--disable-autodetect --disable-everything \
-	--disable-avdevice --disable-avfilter --disable-swresample \
-	--enable-swscale \
-	--enable-decoder=h264,hevc,mjpeg --enable-parser=h264,hevc,mjpeg \
-	--enable-muxer=matroska,mp4 --enable-protocol=file --enable-encoder=mpeg4,utvideo \
+	--disable-avdevice --disable-avfilter \
+	--enable-swscale --enable-swresample \
+	--enable-decoder=h264,hevc,mjpeg,opus --enable-parser=h264,hevc,mjpeg \
+	--enable-muxer=matroska,mp4 --enable-protocol=file --enable-encoder=mpeg4,utvideo,aac,pcm_s16le \
 	"${system[@]}" || { tail -40 ffbuild/config.log; exit 1; }
 make -j"$jobs"
 make install

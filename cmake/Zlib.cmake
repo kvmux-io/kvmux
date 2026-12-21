@@ -20,6 +20,9 @@ if(WIN32)
 		SOURCE_SUBDIR kvmux-does-not-build-this)
 	FetchContent_MakeAvailable(kvmux_zlib_source)
 	set(_kvmux_zlib ${kvmux_zlib_source_SOURCE_DIR})
+	# For whoever uses it: these headers must come before any other zlib.h on the include path
+	# (a package manager's, written for its DLL), or the functions are looked for in a DLL.
+	set(KVMUX_ZLIB_INCLUDE ${_kvmux_zlib})
 	add_library(kvmux_inflate STATIC
 		${_kvmux_zlib}/inflate.c ${_kvmux_zlib}/inftrees.c ${_kvmux_zlib}/inffast.c
 		${_kvmux_zlib}/adler32.c ${_kvmux_zlib}/crc32.c ${_kvmux_zlib}/zutil.c)

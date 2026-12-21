@@ -15,6 +15,8 @@ class QWebSocket;
 
 namespace kvmux {
 
+class JanusAudio;
+
 // GL.iNet Comet KVMs on GLKVM firmware, a fork of PiKVM's kvmd. Seen on kvmd 4.82.
 //
 // The protocol, as far as this driver uses it:
@@ -37,6 +39,8 @@ namespace kvmux {
 //   POST /api/msd/remove?image=
 //   POST /api/hid/set_params?mouse_output=    usb: a mouse that reports places; usb_rel: one
 //                                             that reports movement. For all its clients.
+//   WS   /janus/ws                            the machine's sound, over WebRTC: see JanusAudio.
+//                                             Only in a build with libdatachannel.
 //   Both sockets: the client sends the byte 0 as a heartbeat; kvmd answers 255.
 class GlkvmDevice : public Device {
 	Q_OBJECT
@@ -71,7 +75,12 @@ public:
 	// The name kvmd uses for a key (the web's KeyboardEvent.code), or an empty string.
 	static QString keyName(quint16 hidUsage);
 
+protected:
+	void audioWantedChanged(bool wanted) override;
+
 private:
+	void startAudio();
+	void stopAudio();
 	QUrl apiUrl(const QString &path, bool webSocket = false) const;
 	void allowSelfSigned(QNetworkReply *reply);
 	QWebSocket *openSocket(const QString &path);
@@ -101,6 +110,8 @@ private:
 	QPointer<QNetworkReply> m_upload;
 	Codec m_codec = Codec::H264;
 	bool m_mouseRelative = false; // this object made the device a relative mouse
+	JanusAudio *m_audio = nullptr; // while somebody wants the sound and the device is connected
+	QTimer m_audioRetry;
 };
 
 } // namespace kvmux
