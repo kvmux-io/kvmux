@@ -88,6 +88,7 @@ private:
 	bool drawZrle(const QByteArray &data);
 	void rectDone();
 	void updateDone();
+	void showUpdate(qint64 area);
 	void requestUpdate(bool incremental);
 	void chooseSecurity(const QByteArray &types);
 	void fail(const QString &message);
@@ -138,6 +139,7 @@ private:
 	QQueue<KeyStep> m_typing;
 	QTimer m_typeTimer;
 	QTimer m_frameTimer;
+	qint64 m_heldArea = 0;
 };
 
 } // namespace kvmux

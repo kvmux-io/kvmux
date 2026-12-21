@@ -91,12 +91,14 @@ RfbClient::RfbClient(QObject *parent) : QObject(parent)
 	// A machine's keyboard takes only so many keys at once: typed text goes out at a steady pace.
 	m_typeTimer.setInterval(8);
 	connect(&m_typeTimer, &QTimer::timeout, this, &RfbClient::typeNext);
-	// A server often sends one change as two updates a few milliseconds apart, the second
-	// with the edges the first left out. Showing them as one picture keeps a moving window whole.
+	// A Mac sends a moved window as two updates some 20 ms apart: the window at its new place,
+	// then the area it left. Shown between the two, the picture has the window twice or cut in
+	// half. So a large update waits for its follow-up, and is shown without one after this long.
 	m_frameTimer.setSingleShot(true);
 	m_frameTimer.setTimerType(Qt::PreciseTimer);
-	m_frameTimer.setInterval(4);
+	m_frameTimer.setInterval(30);
 	connect(&m_frameTimer, &QTimer::timeout, this, [this] {
+		m_heldArea = 0;
 		if (!m_image.isNull())
 			emit frame(m_image);
 	});
@@ -112,6 +114,7 @@ void RfbClient::start(const QString &password, const QString &user, bool allowTl
 	m_position = 0;
 	m_image = {};
 	m_frameTimer.stop();
+	m_heldArea = 0;
 	m_scancodes = false;
 	m_version33 = false;
 	m_fullUpdateNext = false;
@@ -869,14 +872,36 @@ void RfbClient::updateDone()
 	m_fullUpdateNext = false;
 	qCDebug(lcRfb) << "update after" << (m_updateClock.isValid() ? m_updateClock.elapsed() : 0) << "ms," << m_updateBytes << "bytes,"
 		<< m_updateArea << "pixels, encodings" << m_updateEncodings << "decoded in" << m_decodeNanos / 1000000.0 << "ms, buffered" << available();
+	const qint64 area = m_updateArea;
 	m_updateClock.start();
 	m_updateBytes = m_updateArea = m_decodeNanos = 0;
 	m_updateEncodings.clear();
-	if (!full) {
-		if (!m_frameTimer.isActive())
-			m_frameTimer.start();
-	} else
+	if (!full)
+		showUpdate(area);
+	else
 		requestUpdate(false); // a new screen size: all of it, beside the request already sent
+}
+
+void RfbClient::showUpdate(qint64 area)
+{
+	constexpr qint64 kSmall = 10000; // the pointer and other small changes: neither held nor a follow-up
+	constexpr qint64 kLarge = 200000;
+	if (m_heldArea > 0) {
+		if (area < kSmall)
+			return; // shown with what is held
+		m_frameTimer.stop();
+		const bool followUp = area < m_heldArea / 2;
+		m_heldArea = 0;
+		emit frame(m_image);
+		if (followUp)
+			return;
+		// As large as the held one: a new step, which may have a follow-up of its own.
+	} else if (area < kLarge) {
+		emit frame(m_image);
+		return;
+	}
+	m_heldArea = area;
+	m_frameTimer.start();
 }
 
 void RfbClient::requestUpdate(bool incremental)

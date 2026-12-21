@@ -24,6 +24,7 @@
 #include <QGuiApplication>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QFrame>
 #include <QLabel>
 #include <QMenu>
 #include <QMenuBar>
@@ -129,6 +130,30 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent)
 	connect(m_list, &DeviceList::orderChanged, this, &MainWindow::saveOrder);
 	m_list->viewport()->installEventFilter(this); // the menu button of a row
 	layout->addWidget(m_list, 1);
+
+	// The question before a device is removed: a bar under the list, not a window of its own.
+	m_confirm = new QFrame(page);
+	m_confirm->setObjectName(QStringLiteral("confirmBar"));
+	auto *confirm = new QHBoxLayout(m_confirm);
+	confirm->setContentsMargins(14, 10, 10, 10);
+	m_confirmText = new QLabel(m_confirm);
+	m_confirmText->setObjectName(QStringLiteral("confirmText"));
+	auto *confirmYes = new QPushButton(tr("Remove"), m_confirm);
+	confirmYes->setObjectName(QStringLiteral("confirmRemove"));
+	confirmYes->setProperty("role", QStringLiteral("danger"));
+	auto *confirmNo = new QPushButton(tr("Cancel"), m_confirm);
+	confirmNo->setObjectName(QStringLiteral("confirmCancel"));
+	confirm->addWidget(m_confirmText, 1);
+	confirm->addWidget(confirmNo);
+	confirm->addWidget(confirmYes);
+	m_confirm->hide();
+	layout->addWidget(m_confirm);
+	connect(confirmYes, &QPushButton::clicked, this, &MainWindow::removeConfirmed);
+	connect(confirmNo, &QPushButton::clicked, this, &MainWindow::cancelRemove);
+	connect(m_list, &QListWidget::currentRowChanged, this, &MainWindow::cancelRemove);
+	auto *escape = new QShortcut(QKeySequence(Qt::Key_Escape), m_confirm, nullptr, nullptr, Qt::WindowShortcut); // only while the bar shows
+	connect(escape, &QShortcut::activated, this, &MainWindow::cancelRemove);
+
 	m_list->setGrid(m_view->isChecked());
 	connect(m_search, &QLineEdit::textChanged, this, &MainWindow::refresh);
 	connect(m_sort, &QComboBox::currentIndexChanged, this, [this] {
@@ -511,7 +536,26 @@ void MainWindow::removeDevice()
 	const auto config = m_store.device(selectedId());
 	if (!config)
 		return;
-	if (QMessageBox::question(this, windowTitle(), tr("Remove %1 from the list?").arg(config->name)) != QMessageBox::Yes)
+	m_confirmId = config->id;
+	m_confirmText->setText(tr("Remove %1 from the list?").arg(config->name));
+	m_confirm->show();
+	m_confirm->findChild<QPushButton *>(QStringLiteral("confirmCancel"))->setFocus();
+}
+
+void MainWindow::cancelRemove()
+{
+	if (!m_confirm->isVisible())
+		return;
+	m_confirmId.clear();
+	m_confirm->hide();
+	m_list->setFocus();
+}
+
+void MainWindow::removeConfirmed()
+{
+	const auto config = m_store.device(m_confirmId);
+	cancelRemove();
+	if (!config)
 		return;
 	const QStringList open = m_windows.keys(); // the device's own window, and those on its ports
 	for (const QString &sessionId : open) {

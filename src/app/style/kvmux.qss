@@ -123,3 +123,4 @@ FullScreenBar { background: transparent; border: none; }
 FullScreenBar QLabel#barName { font-weight: 600; }
 FullScreenBar QToolButton { background: transparent; border: none; border-radius: 6px; padding: 5px 10px; text-align: left; }
 FullScreenBar QToolButton:hover { background: @hover; }
+QFrame#confirmBar { background: @raised; border: 1px solid @border; border-radius: 9px; }

@@ -14,6 +14,7 @@
 class QAction;
 class QComboBox;
 class QLineEdit;
+class QFrame;
 class QLabel;
 class DeviceList;
 class QListWidgetItem;
@@ -44,6 +45,8 @@ private:
 	void closeEvent(QCloseEvent *event) override;
 	void saveGeometryNow();
 	void removeDevice();
+	void removeConfirmed();
+	void cancelRemove();
 	void connectDevice();
 	// Into the system's password store, saying so while that takes long and when it fails.
 	void storePassword(const QString &deviceId, const QString &deviceName, const QString &password);
@@ -73,6 +76,9 @@ private:
 	QToolButton *m_view = nullptr; // rows or tiles
 	QStackedWidget *m_pages = nullptr; // the list, and over it what edits a device
 	QLabel *m_subtitle = nullptr;
+	QFrame *m_confirm = nullptr;
+	QLabel *m_confirmText = nullptr;
+	QString m_confirmId;
 	kvmux::SessionManager m_manager{&m_store, &m_secrets};
 	kvmux::McpServer m_mcp{&m_manager};
 	kvmux::McpHttpServer m_http{&m_mcp};
