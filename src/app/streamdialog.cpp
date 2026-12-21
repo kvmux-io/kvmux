@@ -6,6 +6,7 @@
 #include <QDialogButtonBox>
 #include <QFormLayout>
 #include <QLabel>
+#include <QPushButton>
 #include <QSpinBox>
 #include <QTimer>
 #include <QVBoxLayout>
@@ -23,9 +24,24 @@ StreamDialog::StreamDialog(Device *device, QWidget *parent) : QDialog(parent), m
 	layout->addLayout(m_form);
 	auto *buttons = new QDialogButtonBox(QDialogButtonBox::Close);
 	connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::close);
+	// Enter in a number field ends the number, not the dialog.
+	for (QAbstractButton *button : buttons->buttons()) {
+		if (auto *push = qobject_cast<QPushButton *>(button)) {
+			push->setAutoDefault(false);
+			push->setDefault(false);
+		}
+	}
+	connect(this, &QDialog::finished, this, &StreamDialog::sendWaiting); // a change made just before closing
 	layout->addWidget(buttons);
 	connect(device, &Device::streamSettingsChanged, this, &StreamDialog::showSettings);
 	showSettings();
+}
+
+void StreamDialog::sendWaiting()
+{
+	const QHash<QString, int> waiting = std::exchange(m_waiting, {});
+	for (auto it = waiting.cbegin(); m_device && it != waiting.cend(); ++it)
+		m_device->setStreamSetting(it.key(), it.value());
 }
 
 void StreamDialog::showSettings()
@@ -48,16 +64,14 @@ void StreamDialog::showSettings()
 			wait->setSingleShot(true);
 			wait->setInterval(500);
 			connect(field, &QSpinBox::valueChanged, wait, qOverload<>(&QTimer::start));
-			connect(wait, &QTimer::timeout, this, [this, field, id = setting.id] {
-				if (m_device)
-					m_device->setStreamSetting(id, field->value());
-			});
+			connect(field, &QSpinBox::valueChanged, this, [this, id = setting.id](int value) { m_waiting.insert(id, value); });
+			connect(wait, &QTimer::timeout, this, &StreamDialog::sendWaiting);
 			auto *label = new QLabel(setting.name);
 			label->setToolTip(setting.hint);
 			m_form->addRow(label, field);
 			m_fields.insert(setting.id, field);
 		}
-		if (!field->hasFocus() || field->value() == setting.value) {
+		if (!m_waiting.contains(setting.id)) { // not over a number on its way
 			const QSignalBlocker quiet(field);
 			field->setValue(setting.value);
 		}

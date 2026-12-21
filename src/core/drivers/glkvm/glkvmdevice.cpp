@@ -299,6 +299,26 @@ void GlkvmDevice::openSession()
 		if (m_videoWanted)
 			openMedia();
 	});
+	// The device tells its state here. Of that, the streamer's settings are of use: somebody
+	// else may change them.
+	connect(m_session, &QWebSocket::textMessageReceived, this, [this](const QString &message) {
+		if (m_streamSettings.isEmpty() || !message.contains(QLatin1String("streamer")))
+			return;
+		const QJsonObject object = QJsonDocument::fromJson(message.toUtf8()).object();
+		if (!object.value(QLatin1String("event_type")).toString().startsWith(QLatin1String("streamer")))
+			return;
+		const QJsonObject params = object.value(QLatin1String("event")).toObject().value(QLatin1String("params")).toObject();
+		bool changed = false;
+		for (StreamSetting &setting : m_streamSettings) {
+			const QJsonValue value = params.value(setting.id);
+			if (value.isDouble() && value.toInt() != setting.value) {
+				setting.value = value.toInt();
+				changed = true;
+			}
+		}
+		if (changed)
+			emit streamSettingsChanged();
+	});
 	connect(m_session, &QWebSocket::disconnected, this, [this] {
 		if (state() == State::Connected || state() == State::Connecting)
 			fail(tr("The device closed the session"));

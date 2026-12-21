@@ -22,8 +22,10 @@ public:
 
 private:
 	void showSettings();
+	void sendWaiting();
 
 	QPointer<kvmux::Device> m_device;
 	QFormLayout *m_form = nullptr;
 	QHash<QString, QSpinBox *> m_fields;
+	QHash<QString, int> m_waiting; // edited, not yet sent
 };
