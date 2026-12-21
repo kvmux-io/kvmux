@@ -35,6 +35,8 @@ namespace kvmux {
 //   GET  /api/info?fields=system              the model: the Comet Q (GL-RMQ1) has no CD
 //   POST /api/msd/write?image=                the body becomes an image in the store
 //   POST /api/msd/remove?image=
+//   POST /api/hid/set_params?mouse_output=    usb: a mouse that reports places; usb_rel: one
+//                                             that reports movement. For all its clients.
 //   Both sockets: the client sends the byte 0 as a heartbeat; kvmd answers 255.
 class GlkvmDevice : public Device {
 	Q_OBJECT
@@ -52,6 +54,7 @@ public:
 	void sendKey(quint16 hidUsage, bool down) override;
 	void sendMouseMoveAbsolute(double x, double y) override;
 	void sendMouseMoveRelative(int dx, int dy) override;
+	void setMouseRelative(bool relative) override;
 	void sendMouseButton(MouseButton button, bool down) override;
 	void sendMouseWheel(int dx, int dy) override;
 	void pasteText(const QString &text) override;
@@ -97,6 +100,7 @@ private:
 	QString m_platform; // from /api/info, asked once; "?" when the device did not tell
 	QPointer<QNetworkReply> m_upload;
 	Codec m_codec = Codec::H264;
+	bool m_mouseRelative = false; // this object made the device a relative mouse
 };
 
 } // namespace kvmux

@@ -17,6 +17,7 @@ void Device::stopVideo() {}
 void Device::sendKey(quint16, bool) {}
 void Device::sendMouseMoveAbsolute(double, double) {}
 void Device::sendMouseMoveRelative(int, int) {}
+void Device::setMouseRelative(bool) {}
 void Device::sendMouseButton(MouseButton, bool) {}
 void Device::sendMouseWheel(int, int) {}
 void Device::pasteText(const QString &) {}

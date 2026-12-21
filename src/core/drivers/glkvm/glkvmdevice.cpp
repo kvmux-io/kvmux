@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "core/drivers/glkvm/glkvmdevice.h"
 
+#include "core/tlstrust.h"
+
+#include <QCoreApplication>
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonDocument>
@@ -197,6 +200,23 @@ QWebSocket *GlkvmDevice::openSocket(const QString &path)
 
 void GlkvmDevice::close()
 {
+	if (m_mouseRelative && !m_token.isEmpty()) {
+		// The device's other users expect the usual mouse. This object may be gone before the
+		// answer comes, so the request lives on its own.
+		m_mouseRelative = false;
+		auto *network = new QNetworkAccessManager(QCoreApplication::instance());
+		QNetworkRequest request(apiUrl(QStringLiteral("/api/hid/set_params?mouse_output=usb")));
+		request.setRawHeader("Cookie", "auth_token=" + m_token);
+		request.setTransferTimeout(5000);
+		QNetworkReply *reply = network->post(request, QByteArray());
+		connect(reply, &QNetworkReply::sslErrors, reply, [reply, config = config()](const QList<QSslError> &errors) {
+			QByteArray presented;
+			QString details;
+			if (tlsErrorsAcceptable(config, errors, &presented, &details))
+				reply->ignoreSslErrors();
+		});
+		connect(reply, &QNetworkReply::finished, network, &QObject::deleteLater);
+	}
 	m_videoWanted = false;
 	m_heartbeat.stop();
 	for (QWebSocket **socket : {&m_session, &m_media}) {
@@ -300,6 +320,26 @@ void GlkvmDevice::sendMouseMoveRelative(int dx, int dy)
 {
 	sendEvent(QStringLiteral("mouse_relative"),
 		{{QStringLiteral("delta"), QJsonObject{{QStringLiteral("x"), qBound(-127, dx, 127)}, {QStringLiteral("y"), qBound(-127, dy, 127)}}}});
+}
+
+void GlkvmDevice::setMouseRelative(bool relative)
+{
+	if (state() != State::Connected || relative == m_mouseRelative)
+		return;
+	m_mouseRelative = relative;
+	QNetworkRequest request(apiUrl(QStringLiteral("/api/hid/set_params?mouse_output=%1").arg(relative ? QLatin1String("usb_rel") : QLatin1String("usb"))));
+	request.setRawHeader("Cookie", "auth_token=" + m_token);
+	request.setTransferTimeout(10000);
+	QNetworkReply *reply = m_network->post(request, QByteArray());
+	allowSelfSigned(reply);
+	connect(reply, &QNetworkReply::finished, this, [this, reply, relative] {
+		reply->deleteLater();
+		if (reply->error() != QNetworkReply::NoError) {
+			qCWarning(lcGlkvm).noquote() << config().name << "did not change its mouse:" << reply->errorString();
+			if (m_mouseRelative == relative)
+				m_mouseRelative = !relative;
+		}
+	});
 }
 
 void GlkvmDevice::sendMouseButton(MouseButton button, bool down)

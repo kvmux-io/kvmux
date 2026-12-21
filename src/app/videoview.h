@@ -39,6 +39,13 @@ public:
 	// The device's own pointer shape (Device::pointerShapeChanged): from the first one on, it
 	// is the pointer over the picture, instead of the dot or the arrow.
 	void setDevicePointer(const QImage &shape, const QPoint &hotSpot);
+	// Relative mouse: the device gets how far the mouse moved, not where the pointer is, for
+	// machines that take no other kind (some firmware screens, games). That needs this
+	// computer's pointer held in place, so it is captured: by a click in the picture, never by
+	// itself, and until Ctrl+Alt is pressed and released alone or the window loses the focus.
+	// Without relative mouse nothing is ever captured.
+	void setRelativeMouse(bool relative);
+	bool pointerCaptured() const { return m_captured; }
 
 signals:
 	void fullScreenToggleRequested();
@@ -46,6 +53,7 @@ signals:
 	void reconnectRequested();
 	void closeRequested();
 	void pointerMoved(const QPointF &position); // in this widget's coordinates
+	void pointerCaptureChanged(bool captured);
 
 protected:
 	bool event(QEvent *event) override;
@@ -61,6 +69,8 @@ private:
 	QRectF pictureRect() const;
 	void sendPendingMove();
 	void updatePointer();
+	void setCaptured(bool captured);
+	void sendPendingRelative();
 
 	kvmux::Device *m_device = nullptr;
 	VideoSurface *m_surface = nullptr;
@@ -78,4 +88,9 @@ private:
 	QImage m_devicePointer;
 	QPoint m_devicePointerHotSpot;
 	qreal m_pointerScale = 1;
+	bool m_relative = false;
+	bool m_captured = false;
+	QPoint m_captureAnchor;       // where the pointer is held, on the screen
+	QPoint m_relativePending;     // movement not yet sent
+	bool m_releaseArmed = false;  // Ctrl and Alt are down, and nothing else was pressed since
 };

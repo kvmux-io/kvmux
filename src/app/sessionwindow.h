@@ -49,6 +49,8 @@ private:
 	kvmux::VideoFeed *m_feed = nullptr;
 	ControlBanner *m_banner = nullptr;
 	QAction *m_giveControl = nullptr;
+	QAction *m_relativeMouse = nullptr;
+	QLabel *m_captureHint = nullptr;
 	VideoView *m_view = nullptr;
 	QLabel *m_status = nullptr;
 	QMenu *m_keysMenu = nullptr;

@@ -6,6 +6,7 @@
 
 #include "core/keymap.h"
 
+#include <QCursor>
 #include <QKeyEvent>
 #include <QMouseEvent>
 #include <QPainter>
@@ -80,6 +81,10 @@ void VideoView::updatePointer()
 		unsetCursor();
 		return;
 	}
+	if (m_captured) {
+		setCursor(Qt::BlankCursor); // the machine's own pointer is the one that moves
+		return;
+	}
 	if (m_hasDevicePointer) {
 		// The device's pointer, as large as the picture is drawn.
 		m_pointerScale = m_pictureSize.isEmpty() ? 1 : pictureRect().width() / m_pictureSize.width();
@@ -112,6 +117,35 @@ void VideoView::updatePointer()
 	painter.drawEllipse(QRectF(1.5, 1.5, size - 3, size - 3));
 	painter.end();
 	setCursor(QCursor(dot, size / 2, size / 2));
+}
+
+void VideoView::setRelativeMouse(bool relative)
+{
+	if (m_relative == relative)
+		return;
+	m_relative = relative;
+	if (!relative)
+		setCaptured(false);
+}
+
+void VideoView::setCaptured(bool captured)
+{
+	if (m_captured == captured)
+		return;
+	m_captured = captured;
+	m_releaseArmed = false;
+	m_relativePending = {};
+	m_movePending = false;
+	if (captured) {
+		// Held in the middle of the picture: far from every edge, so a fast move stays inside.
+		m_captureAnchor = mapToGlobal(rect().center());
+		QCursor::setPos(m_captureAnchor);
+		grabMouse();
+	} else {
+		releaseMouse();
+	}
+	updatePointer();
+	emit pointerCaptureChanged(captured);
 }
 
 void VideoView::setGrabSystemKeys(bool grab)
@@ -189,6 +223,8 @@ bool VideoView::event(QEvent *event)
 bool VideoView::handleKey(QKeyEvent *event, bool down)
 {
 	if (down && (event->modifiers() & Qt::ControlModifier) && (event->modifiers() & Qt::AltModifier)) {
+		if (event->key() != Qt::Key_Control && event->key() != Qt::Key_Alt)
+			m_releaseArmed = false; // a combination, not Ctrl+Alt alone
 		if (event->key() == Qt::Key_Return || event->key() == Qt::Key_Enter) {
 			if (!event->isAutoRepeat())
 				emit fullScreenToggleRequested();
@@ -230,6 +266,19 @@ void VideoView::sendKey(quint16 usage, bool down)
 {
 	if (!usage || !m_inputEnabled)
 		return;
+	if (m_captured) {
+		// Ctrl+Alt, pressed and released with no other key between, frees the pointer. The
+		// device gets these presses and releases like any others; alone they do nothing there.
+		const bool ctrl = usage == Hid::LeftCtrl || usage == Hid::RightCtrl;
+		const bool alt = usage == Hid::LeftAlt || usage == Hid::RightAlt;
+		if (down) {
+			const bool ctrlDown = ctrl || m_keysDown.contains(Hid::LeftCtrl) || m_keysDown.contains(Hid::RightCtrl);
+			const bool altDown = alt || m_keysDown.contains(Hid::LeftAlt) || m_keysDown.contains(Hid::RightAlt);
+			m_releaseArmed = (ctrl || alt) && ctrlDown && altDown;
+		} else if ((ctrl || alt) && m_releaseArmed) {
+			setCaptured(false);
+		}
+	}
 	if (down) {
 		if (m_keysDown.contains(usage))
 			return; // a repeat of a held key
@@ -252,6 +301,7 @@ void VideoView::focusOutEvent(QFocusEvent *event)
 	// The releases would go to another window: no key may stay down on the device.
 	releaseAllKeys();
 	m_grab->setActive(false);
+	setCaptured(false);
 	QWidget::focusOutEvent(event);
 }
 
@@ -262,6 +312,57 @@ bool VideoView::handleMouse(QEvent *event, const QPointF &position)
 	const QRectF picture = pictureRect();
 	if (picture.isEmpty() || !m_inputEnabled)
 		return true;
+	if (m_relative) {
+		if (!m_captured) {
+			// Nothing reaches the device before the pointer is captured: its pointer would not
+			// be where this one is. The click that captures is not passed on either.
+			if (event->type() == QEvent::MouseButtonPress && picture.contains(position)) {
+				setFocus(Qt::MouseFocusReason);
+				setCaptured(true);
+			}
+			event->accept();
+			return true;
+		}
+		switch (event->type()) {
+		case QEvent::MouseMove: {
+			const QPoint now = QCursor::pos();
+			if (now == m_captureAnchor)
+				break; // the move that put the pointer back
+			m_relativePending += now - m_captureAnchor;
+			QCursor::setPos(m_captureAnchor);
+			if (!m_moveTimer.isActive()) {
+				sendPendingRelative();
+				m_moveTimer.start();
+			}
+			break;
+		}
+		case QEvent::MouseButtonPress:
+		case QEvent::MouseButtonDblClick:
+		case QEvent::MouseButtonRelease: {
+			MouseButton button;
+			if (!mouseButton(static_cast<QMouseEvent *>(event)->button(), &button))
+				break;
+			sendPendingRelative(); // the button lands where the movement ended
+			m_device->sendMouseButton(button, event->type() != QEvent::MouseButtonRelease);
+			break;
+		}
+		case QEvent::Wheel: {
+			const QPoint delta = static_cast<QWheelEvent *>(event)->angleDelta();
+			m_wheelRemainderX += delta.x();
+			m_wheelRemainderY += delta.y();
+			const int stepsX = m_wheelRemainderX / 120, stepsY = m_wheelRemainderY / 120;
+			m_wheelRemainderX -= stepsX * 120;
+			m_wheelRemainderY -= stepsY * 120;
+			if (stepsX || stepsY)
+				m_device->sendMouseWheel(stepsX, stepsY);
+			break;
+		}
+		default:
+			break;
+		}
+		event->accept();
+		return true;
+	}
 	const QPointF at(qBound(0.0, (position.x() - picture.left()) / picture.width(), 1.0),
 		qBound(0.0, (position.y() - picture.top()) / picture.height(), 1.0));
 
@@ -308,8 +409,26 @@ bool VideoView::handleMouse(QEvent *event, const QPointF &position)
 	return true;
 }
 
+// A device takes a small step at a time: a long movement goes out as several.
+void VideoView::sendPendingRelative()
+{
+	for (int sent = 0; !m_relativePending.isNull() && sent < 16; ++sent) {
+		const QPoint step(qBound(-127, m_relativePending.x(), 127), qBound(-127, m_relativePending.y(), 127));
+		m_relativePending -= step;
+		m_device->sendMouseMoveRelative(step.x(), step.y());
+	}
+	m_relativePending = {};
+}
+
 void VideoView::sendPendingMove()
 {
+	if (m_captured) {
+		if (!m_relativePending.isNull()) {
+			sendPendingRelative();
+			m_moveTimer.start();
+		}
+		return;
+	}
 	if (!m_movePending)
 		return;
 	m_movePending = false;

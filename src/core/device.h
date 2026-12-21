@@ -48,6 +48,10 @@ public:
 	virtual void sendKey(quint16 hidUsage, bool down);
 	virtual void sendMouseMoveAbsolute(double x, double y); // 0..1 of the picture, from top left
 	virtual void sendMouseMoveRelative(int dx, int dy);
+	// Capability::MouseRelative: makes the device a mouse that reports movement, not places,
+	// or the usual one again. sendMouseMoveRelative() works only while it is one. A device
+	// goes back to the usual mouse by itself when it closes.
+	virtual void setMouseRelative(bool relative);
 	virtual void sendMouseButton(MouseButton button, bool down);
 	virtual void sendMouseWheel(int dx, int dy);
 	virtual void pasteText(const QString &text);

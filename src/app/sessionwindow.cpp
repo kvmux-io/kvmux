@@ -44,6 +44,27 @@ SessionWindow::SessionWindow(Session *session, QWidget *parent)
 	connect(m_view, &VideoView::reconnectRequested, this, &SessionWindow::reconnect);
 	connect(m_view, &VideoView::closeRequested, this, &SessionWindow::close);
 
+	// Says how to get the pointer back while relative mouse holds it. Over the picture, so
+	// that full screen shows it too.
+	m_captureHint = new QLabel(tr("Press and release Ctrl+Alt to free the pointer"), m_view);
+	m_captureHint->setObjectName(QStringLiteral("captureHint"));
+	m_captureHint->setAttribute(Qt::WA_TransparentForMouseEvents);
+	m_captureHint->setStyleSheet(QStringLiteral("QLabel { background: rgba(0, 0, 0, 190); color: white; padding: 6px 12px; border-radius: 6px; }"));
+	m_captureHint->hide();
+	connect(m_view, &VideoView::pointerCaptureChanged, this, [this](bool captured) {
+		if (captured) {
+			m_captureHint->adjustSize();
+			m_captureHint->move((m_view->width() - m_captureHint->width()) / 2, 16);
+			m_captureHint->show();
+			m_captureHint->raise();
+			QTimer::singleShot(4000, m_captureHint, &QWidget::hide);
+			statusBar()->showMessage(m_captureHint->text());
+		} else {
+			m_captureHint->hide();
+			statusBar()->clearMessage();
+		}
+	});
+
 	m_status = new QLabel(this);
 	m_status->setObjectName(QStringLiteral("sessionStatus"));
 	statusBar()->addWidget(m_status, 1);
@@ -64,6 +85,11 @@ SessionWindow::SessionWindow(Session *session, QWidget *parent)
 	connect(m_view->surface(), &VideoSurface::gpuPicturesUnusable, this, [this] { m_feed->setKeepOnGpu(false); });
 	connect(device, &Device::stateChanged, this, &SessionWindow::updateStatus);
 	connect(device, &Device::stateChanged, this, &SessionWindow::stateChanged);
+	// The kind of mouse is a setting of the device, and a new connection starts with the usual.
+	connect(device, &Device::stateChanged, this, [this](Device::State state) {
+		if (state == Device::State::Connected && m_relativeMouse && m_relativeMouse->isChecked())
+			m_device->setMouseRelative(true);
+	});
 	// Queued: the question must not open in the middle of the failing connection.
 	connect(device, &Device::certificateRejected, this, &SessionWindow::askAboutCertificate, Qt::QueuedConnection);
 
@@ -251,6 +277,24 @@ void SessionWindow::buildMenus()
 		QSettings().setValue(QStringLiteral("view/smallPointer"), on);
 		m_view->setSmallPointer(on);
 	});
+
+	if (m_device->capabilities().testFlag(Capability::MouseRelative)) {
+		// Remembered for each device: it is the machine behind it that needs this or not.
+		const QString key = QStringLiteral("relativeMouse/%1").arg(m_device->config().id);
+		m_relativeMouse = view->addAction(tr("Relative Mouse"));
+		m_relativeMouse->setObjectName(QStringLiteral("relativeMouse"));
+		m_relativeMouse->setCheckable(true);
+		m_relativeMouse->setChecked(settings.value(key, false).toBool());
+		m_relativeMouse->setToolTip(tr("For machines that ignore the usual mouse. A click in the picture captures the pointer; Ctrl+Alt frees it."));
+		m_view->setRelativeMouse(m_relativeMouse->isChecked());
+		connect(m_relativeMouse, &QAction::toggled, this, [this, key](bool on) {
+			QSettings().setValue(key, on);
+			m_view->setRelativeMouse(on);
+			m_device->setMouseRelative(on);
+			statusBar()->showMessage(on ? tr("Relative mouse: click in the picture to capture the pointer, Ctrl+Alt frees it")
+										: tr("Relative mouse is off"), 6000);
+		});
+	}
 
 	QMenu *keys = menuBar()->addMenu(tr("Keys"));
 	m_keysMenu = keys;
