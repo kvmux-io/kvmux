@@ -83,6 +83,7 @@ private:
 	kvmux::DeviceAction collect() const;
 
 	kvmux::DeviceAction m_action;
+	QString m_startState;
 	QFormLayout *m_form = nullptr;
 	QLineEdit *m_name = nullptr, *m_target = nullptr;
 	QComboBox *m_kind = nullptr, *m_method = nullptr;

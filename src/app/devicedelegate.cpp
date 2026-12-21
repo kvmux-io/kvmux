@@ -169,7 +169,8 @@ void DeviceDelegate::paint(QPainter *painter, const QStyleOptionViewItem &option
 	}
 
 	const bool selected = option.state & QStyle::State_Selected;
-	const bool hovered = option.state & QStyle::State_MouseOver;
+	// No hover while a row is being moved: the line between the rows says where it goes.
+	const bool hovered = (option.state & QStyle::State_MouseOver) && !(option.widget && option.widget->property("moving").toBool());
 	painter->setPen(QPen(selected ? c.accent : c.border, selected ? 1.5 : 1));
 	painter->setBrush(hovered || selected ? c.raised : c.surface);
 	painter->drawRoundedRect(card, 10, 10);

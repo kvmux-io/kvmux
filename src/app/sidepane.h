@@ -11,7 +11,8 @@ class QTabBar;
 // The pane that slides in over the right of a session's picture, with what used to be windows
 // of their own: virtual media, stream settings, recording, the device's actions. It is part of
 // the session window, so it is there in full screen too. While it has the keyboard, no key
-// and no click in it reaches the device.
+// and no click in it reaches the device. A click on the picture beside it closes it, and that
+// click does not reach the device either.
 class SidePane : public QFrame {
 	Q_OBJECT
 public:
@@ -34,6 +35,7 @@ protected:
 	void keyReleaseEvent(QKeyEvent *event) override;
 	void wheelEvent(QWheelEvent *event) override;
 	bool focusNextPrevChild(bool next) override; // Tab stays in the pane
+	bool eventFilter(QObject *watched, QEvent *event) override; // a click beside the pane closes it
 
 private:
 	int paneWidth() const;
@@ -43,4 +45,5 @@ private:
 	QStackedWidget *m_stack = nullptr;
 	QPropertyAnimation *m_slide = nullptr;
 	bool m_open = false;
+	bool m_swallowRelease = false;
 };

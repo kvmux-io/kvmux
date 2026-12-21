@@ -88,9 +88,8 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent)
 	m_list->setContextMenuPolicy(Qt::CustomContextMenu);
 	connect(m_list, &QListWidget::customContextMenuRequested, this, &MainWindow::showDeviceMenu);
 	// Dragging a row puts the device elsewhere in the list.
-	m_list->setDragDropMode(QAbstractItemView::InternalMove);
-	m_list->setDefaultDropAction(Qt::MoveAction);
-	m_list->viewport()->installEventFilter(this); // the menu button of a row, and the end of a drag
+	connect(m_list, &DeviceList::orderChanged, this, &MainWindow::saveOrder);
+	m_list->viewport()->installEventFilter(this); // the menu button of a row
 	layout->addWidget(m_list, 1);
 	m_pages = new QStackedWidget(this);
 	m_pages->addWidget(page);
@@ -331,9 +330,7 @@ void MainWindow::saveOrder()
 bool MainWindow::eventFilter(QObject *watched, QEvent *event)
 {
 	if (watched == m_list->viewport()) {
-		if (event->type() == QEvent::Drop) {
-			QTimer::singleShot(0, this, &MainWindow::saveOrder); // once the list has moved the row
-		} else if (event->type() == QEvent::MouseButtonRelease) {
+		if (event->type() == QEvent::MouseButtonRelease && !m_list->isMoving()) {
 			// The three dots at the right of a row open its menu.
 			const auto *mouse = static_cast<QMouseEvent *>(event);
 			const QListWidgetItem *item = m_list->itemAt(mouse->position().toPoint());

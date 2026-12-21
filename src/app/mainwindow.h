@@ -13,7 +13,7 @@
 
 class QAction;
 class QLabel;
-class QListWidget;
+class DeviceList;
 class QListWidgetItem;
 class QStackedWidget;
 class QPushButton;
@@ -57,7 +57,7 @@ private:
 
 	kvmux::DeviceStore m_store;
 	kvmux::SecretStore m_secrets;
-	QListWidget *m_list = nullptr;
+	DeviceList *m_list = nullptr;
 	QPushButton *m_connect = nullptr;
 	QStackedWidget *m_pages = nullptr; // the list, and over it what edits a device
 	QLabel *m_subtitle = nullptr;

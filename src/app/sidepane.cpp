@@ -17,6 +17,7 @@ SidePane::SidePane(QWidget *over) : QFrame(over)
 	setCursor(Qt::ArrowCursor);
 	setAttribute(Qt::WA_NoMousePropagation); // a click beside a button is not a click on the device
 	setFocusPolicy(Qt::ClickFocus);
+	over->installEventFilter(this);
 
 	auto *layout = new QVBoxLayout(this);
 	layout->setContentsMargins(0, 0, 0, 0);
@@ -123,6 +124,24 @@ void SidePane::toggle()
 		close();
 	else
 		open();
+}
+
+// A press on the picture beside the open pane closes the pane, as with a menu. Neither the
+// press nor its release goes on to the picture, which would send them to the device.
+bool SidePane::eventFilter(QObject *watched, QEvent *event)
+{
+	if (watched == parentWidget()) {
+		if (m_open && (event->type() == QEvent::MouseButtonPress || event->type() == QEvent::MouseButtonDblClick)) {
+			m_swallowRelease = true;
+			close();
+			return true;
+		}
+		if (m_swallowRelease && event->type() == QEvent::MouseButtonRelease) {
+			m_swallowRelease = false;
+			return true;
+		}
+	}
+	return QFrame::eventFilter(watched, event);
 }
 
 // Keys end here: the picture behind would send them to the device.

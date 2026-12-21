@@ -439,6 +439,7 @@ ActionPage::ActionPage(const DeviceAction &action, bool isNew, const QString &ba
 	connect(m_kind, &QComboBox::currentIndexChanged, this, &ActionPage::kindChanged);
 	connect(m_method, &QComboBox::currentIndexChanged, this, &ActionPage::kindChanged);
 	kindChanged();
+	m_startState = actionText(collect()); // as the page shows it, so an untouched page is unchanged
 	m_name->setFocus();
 }
 
@@ -472,10 +473,7 @@ DeviceAction ActionPage::collect() const
 
 bool ActionPage::isChanged() const
 {
-	DeviceAction before = m_action;
-	before.method = before.method.toUpper();
-	before.headers = before.headers.trimmed();
-	return actionText(collect()) != actionText(before);
+	return actionText(collect()) != m_startState;
 }
 
 bool ActionPage::save()
