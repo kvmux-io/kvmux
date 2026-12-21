@@ -18,6 +18,8 @@ int main(int argc, char *argv[])
 {
 	QApplication app(argc, argv);
 	QCoreApplication::setOrganizationName(QStringLiteral("kvmux"));
+	// macOS names the settings by the domain: io.kvmux.kvmux, the same as the bundle.
+	QCoreApplication::setOrganizationDomain(QStringLiteral("kvmux.io"));
 	QCoreApplication::setApplicationName(QStringLiteral("kvmux"));
 	QCoreApplication::setApplicationVersion(QStringLiteral("0.1.0"));
 
