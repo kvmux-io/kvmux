@@ -7,6 +7,7 @@
 #include <QElapsedTimer>
 #include <QMainWindow>
 #include <QPointer>
+#include <QTimer>
 
 class AudioPlayer;
 class ControlBanner;
@@ -42,6 +43,7 @@ private:
 	void updateControl();
 	void toggleRecording();
 	void updateRecording();
+	void applyScreenSize();
 	bool eventFilter(QObject *watched, QEvent *event) override;
 
 	QPointer<kvmux::Session> m_session;
@@ -54,6 +56,8 @@ private:
 	QAction *m_giveControl = nullptr;
 	QAction *m_relativeMouse = nullptr;
 	AudioPlayer *m_audio = nullptr; // only for a device with sound
+	QAction *m_matchWindow = nullptr; // only for a device whose screen can change its size
+	QTimer m_screenSizeTimer;         // waits until the window's size has settled
 	QLabel *m_captureHint = nullptr;
 	QAction *m_record = nullptr;
 	QLabel *m_recordBadge = nullptr;  // over the picture, so that full screen shows it too

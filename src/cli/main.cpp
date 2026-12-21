@@ -20,6 +20,8 @@
 //   kvmux-cli media share --device desk                  the machine gets the whole store as a flash drive
 //   kvmux-cli media eject --device desk
 //   kvmux-cli media remove boot.iso --device desk
+//   kvmux-cli stream --device desk                       how the device compresses its video
+//   kvmux-cli stream h264_bitrate 8000 --device desk     sets one of those, on the device, for all who watch
 //   kvmux-cli latency --device desk                      time mouse moves until they show in the picture
 //   kvmux-cli actions --device desk                      the device's actions (added in the kvmux window)
 //   kvmux-cli action "Power Cycle" --device desk         runs one
@@ -79,6 +81,8 @@ int argumentCount(const QString &command)
 		return 2;
 	if (command == QLatin1String("tap"))
 		return -2;
+	if (command == QLatin1String("stream"))
+		return -1;
 	if (command == QLatin1String("media"))
 		return -1;
 	if (command == QLatin1String("snapshot") || command == QLatin1String("record") || command == QLatin1String("latency") || command == QLatin1String("devices")
@@ -100,7 +104,7 @@ int main(int argc, char *argv[])
 	parser.setApplicationDescription(QStringLiteral("kvmux without windows."));
 	parser.addHelpOption();
 	parser.addPositionalArgument(QStringLiteral("command"),
-		QStringLiteral("devices | add | remove NAME | ports | media [insert NAME | share | eject | upload FILE | remove NAME] | actions | action NAME | snapshot | record | move X Y | click X Y | tap USAGE... | paste TEXT | latency | mcp | serve"));
+		QStringLiteral("devices | add | remove NAME | ports | media [insert NAME | share | eject | upload FILE | remove NAME] | actions | action NAME | snapshot | record | move X Y | click X Y | tap USAGE... | paste TEXT | stream [NAME VALUE] | latency | mcp | serve"));
 	addDeviceOptions(parser);
 	parser.addOptions({
 		{QStringLiteral("device"), QStringLiteral("A saved device, by name."), QStringLiteral("name")},
@@ -336,6 +340,28 @@ int main(int argc, char *argv[])
 
 	QObject::connect(&quiet, &QTimer::timeout, &app, [&] { onFrame(true); });
 
+	// stream: print the settings, after setting one if that was asked.
+	const bool isStream = command == QLatin1String("stream");
+	bool streamAsked = false;
+	const auto onStream = [&] {
+		const QList<StreamSetting> settings = device->streamSettings();
+		if (arguments.size() >= 3 && !streamAsked) {
+			streamAsked = true;
+			for (const StreamSetting &setting : settings) {
+				if (setting.id == arguments.at(1)) {
+					device->setStreamSetting(setting.id, arguments.at(2).toInt());
+					return; // the device's answer comes here again
+				}
+			}
+			err << "This device has no stream setting " << arguments.at(1) << Qt::endl;
+			QCoreApplication::exit(1);
+			return;
+		}
+		for (const StreamSetting &setting : settings)
+			out << setting.id << "\t" << setting.value << "\t" << setting.minimum << ".." << setting.maximum << "\t" << setting.unit << "\t" << setting.name << Qt::endl;
+		QCoreApplication::exit(0);
+	};
+
 	// media: read the state, do what was asked, and print the state after it.
 	const bool isMedia = command == QLatin1String("media");
 	bool mediaAsked = false;
@@ -431,6 +457,11 @@ int main(int argc, char *argv[])
 				if (device->ports().isEmpty())
 					err << "This device lists no ports" << Qt::endl;
 				QCoreApplication::exit(0);
+			} else if (state == Device::State::Connected && isStream) {
+				if (!device->capabilities().testFlag(Capability::StreamSettings)) {
+					err << "This device has no stream settings" << Qt::endl;
+					QCoreApplication::exit(1);
+				} // else the device tells them by itself
 			} else if (state == Device::State::Connected && isMedia) {
 				if (!device->capabilities().testFlag(Capability::VirtualMedia)) {
 					err << "This device has no virtual media" << Qt::endl;
@@ -450,6 +481,7 @@ int main(int argc, char *argv[])
 			} else if (state == Device::State::Connected && !isSnapshot && !isLatency)
 				sendInput();
 		});
+		QObject::connect(device, &Device::streamSettingsChanged, &app, [&] { if (isStream) onStream(); });
 		QObject::connect(device, &Device::mediaChanged, &app, [&] { if (isMedia) onMedia(); });
 		QObject::connect(device, &Device::mediaFailed, &app, [&](const QString &message) {
 			err << "Virtual media: " << message << Qt::endl;

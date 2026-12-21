@@ -8,8 +8,8 @@
 A native desktop viewer and controller for IP KVMs, built to take new device types easily.
 
 Status: early. It shows a device's screen in a window and sends keyboard, mouse and pasted text.
-Devices are saved in a list, and several can be open at once. A session can be recorded into a
-video file. An agent can use the devices too, through the built-in MCP server. A device can also carry actions of its own: web requests and commands,
+Devices are saved in a list, and several can be open at once. The machine's sound is played
+too, where the device carries it. A session can be recorded into a video file, with its sound. An agent can use the devices too, through the built-in MCP server. A device can also carry actions of its own: web requests and commands,
 for a power switch or a hardware KVM's port.
 
 | Device type | Driver | Notes |
@@ -53,6 +53,12 @@ one) with its folder, the one that holds `bin`, `lib` and `share`, in the enviro
 `KVMUX_FREERDP_DIR`. CMake says which it is ("kvmux: RDP driver: yes"). `-DKVMUX_RDP=ON`
 makes a missing FreeRDP an error, `-DKVMUX_RDP=OFF` leaves the driver out.
 
+The sound of GL.iNet KVMs comes over WebRTC, and is built when libdatachannel is found (CMake:
+"kvmux: KVM sound over WebRTC: yes"); without it those KVMs are silent and all else works.
+Few systems package it: build it with `scripts/ci-build-libdatachannel.sh <folder>`, or take
+it from vcpkg on Windows, and name the folder in `CMAKE_PREFIX_PATH`. `-DKVMUX_WEBRTC=ON` makes
+a missing library an error, `-DKVMUX_WEBRTC=OFF` leaves the sound out.
+
 Every build needs `KVMUX_QT_DIR`: the Qt kit to build against, for example
 `C:\Qt\6.x.y\msvc2022_64` (on Windows on ARM: `msvc2022_arm64`). Set it in your environment, or in a `CMakeUserPresets.json` of your own
 (git ignores that file).
@@ -78,14 +84,16 @@ On Linux, `cmake --install build/unix --prefix <folder>` adds the desktop entry 
 ### The builds that ship
 
 The automatic builds (`.github/workflows/build.yml`) make Linux x64, Windows x64, Windows ARM64
-and macOS (Apple Silicon, macOS 14 or later), each with the same two libraries of its own
+and macOS (Apple Silicon, macOS 14 or later), each with the same three libraries of its own
 making, so that none depends on what a system or a package manager offers:
 
-- a small LGPL FFmpeg (`scripts/ci-build-ffmpeg.sh`) that decodes only H.264, H.265 and MJPEG,
-  and for recordings writes Matroska and MP4 and compresses with the system's H.264 encoder,
-  MPEG-4 and Ut Video;
+- a small LGPL FFmpeg (`scripts/ci-build-ffmpeg.sh`) that decodes only H.264, H.265, MJPEG and
+  Opus, and for recordings writes Matroska and MP4 and compresses with the system's H.264
+  encoder, MPEG-4, Ut Video and AAC;
 - FreeRDP with only its libraries (`scripts/ci-build-freerdp.sh`; on Windows from vcpkg, with
-  the manifest and triplets in `packaging/vcpkg`).
+  the manifest and triplets in `packaging/vcpkg`);
+- libdatachannel (`scripts/ci-build-libdatachannel.sh`; on Windows from vcpkg too), for the
+  sound of GL.iNet KVMs.
 
 The scripts run on a developer's machine too: each takes the folder to install into, which is
 then named in `PKG_CONFIG_PATH` (its `lib/pkgconfig`) and in `KVMUX_FREERDP_DIR`.
@@ -124,10 +132,11 @@ In a device's window, while the picture has the focus, every key and the mouse g
 | Ctrl+Alt+Enter | Full screen on and off |
 | Ctrl+Alt+V | Type the clipboard's text on the device |
 | Ctrl+Alt+R | Connect again, after a failure or a change on the device |
+| Ctrl+Alt+Shift+R | Start a recording, or stop the one that runs |
 | Ctrl+Alt+W | Close the session window |
 | Keys menu | Combinations such as Ctrl+Alt+Delete; whether the Windows key, Alt+Tab and Alt+F4 go to the device (Windows only so far). Where they do not, Alt+F4 closes the session window and the device does not get it; the menu's own Alt+F4 sends it |
-| View menu | Small local pointer; which screen edge the full-screen bar uses; relative mouse |
-| Session menu | Start and stop a recording, and its quality; virtual media; connect again |
+| View menu | Small local pointer; which screen edge the full-screen bar uses; relative mouse; sound; match window size |
+| Session menu | Start and stop a recording, its quality and its sound; virtual media; stream settings; connect again |
 
 **Relative mouse** (View menu, GL.iNet KVMs, remembered for each device) is for machines that
 ignore the usual mouse, which reports where the pointer is: some firmware screens and boot
@@ -136,6 +145,24 @@ moved, and for that kvmux has to hold this computer's pointer in place. A click 
 captures it; pressing and releasing Ctrl+Alt alone frees it, and so does leaving the window.
 Without relative mouse the pointer is never captured, in a window or in full screen. The kind
 of mouse is a setting of the KVM for all its users; kvmux sets it back when the session ends.
+
+**Sound** (View > Sound, on at first, remembered for each device): the machine's sound plays
+on this computer's default output. Remote Desktop has it always; the device's Sound setting
+can leave it at the remote machine instead. A GL.iNet KVM has it when the machine sends sound
+through HDMI: choose the KVM as the sound output there. It comes over a second connection
+(WebRTC) beside the video, which the KVM must be reachable for directly. VNC and Proxmox
+consoles have no sound.
+
+**Match Window Size** (View menu, Remote Desktop, off at first, remembered for each device)
+gives the remote desktop the size of the window's picture, a moment after the window stops
+changing, and its scaling from this display's. While a recording runs the size stays as it
+is, so that the recording stays one file; it follows when the recording stops.
+
+**Stream Settings** (Session menu, GL.iNet KVMs): the bit rate of the KVM's video, how many
+pictures a second it sends and how often a whole picture. These are settings of the KVM, for
+everyone who watches it, and they stay. A recording of a KVM is the KVM's own video, so its
+quality is set here: a higher bit rate for a cleaner recording. `kvmux-cli stream` shows and
+sets the same.
 
 **Recording** (Session > Start Recording...) writes what the device shows into a Matroska
 (`.mkv`) or MP4 (`.mp4`) file, until Stop Recording or until the window closes; a red mark over
@@ -152,7 +179,8 @@ stays playable when the program or the computer stops in the middle, an MP4 does
   picture, is drawn into the recording where the window's pointer is.
 - When the screen changes its size, the recording goes on in a new file with a number added
   to its name.
-- No sound yet.
+- The sound is recorded with the pictures where the device has it (AAC; unpacked in a Lossless
+  recording), whether or not View > Sound plays it. Session > Record Sound turns that off.
 
 In full screen, rest the pointer on the top edge for a bar with the Keys menu and Exit Full
 Screen.
@@ -166,7 +194,8 @@ kvmux-cli latency --device desk
 kvmux-cli record --device desk --out desk.mkv
 ```
 
-`record` runs until Ctrl+C, or for `--seconds`; `--quality` is `standard`, `high` or `lossless`.
+`record` runs until Ctrl+C, or for `--seconds`; `--quality` is `standard`, `high` or `lossless`,
+and `--no-sound` leaves the sound out.
 
 `--trust` is needed once for a self-signed device. See `kvmux-cli --help` for `move`, `click`,
 `tap` and `paste`. Both programs also take `--url` with `--password-file` for a device that is
@@ -280,4 +309,5 @@ kvmux is under the Apache License 2.0: see `LICENSE` and `NOTICE`.
 The libraries it uses keep their own licences, and that sets a rule for the code: only Qt
 modules that the open-source edition offers under the LGPL, and an LGPL build of FFmpeg, both
 linked dynamically. The allowed Qt modules are listed in the top `CMakeLists.txt`.
-FreeRDP, which the optional RDP driver uses, is under the Apache licence 2.0.
+FreeRDP, which the optional RDP driver uses, is under the Apache licence 2.0; libdatachannel,
+for the sound of GL.iNet KVMs, under the Mozilla Public License 2.0.

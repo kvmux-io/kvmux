@@ -8,6 +8,7 @@
 #include <QList>
 #include <QObject>
 #include <QPoint>
+#include <QSize>
 
 class QSslError;
 
@@ -59,6 +60,11 @@ public:
 	// or the usual one again. sendMouseMoveRelative() works only while it is one. A device
 	// goes back to the usual mouse by itself when it closes.
 	virtual void setMouseRelative(bool relative);
+	// Capability::Resize: asks the machine for a screen of this size, in pixels, with its
+	// contents drawn at this scale (100: one to one; 200: twice as large, for a dense display).
+	// An empty size asks for the one the device is set up with. The device follows when and
+	// as far as it can; the pictures tell what came of it.
+	virtual void setScreenSize(const QSize &size, int scalePercent = 100);
 	virtual void sendMouseButton(MouseButton button, bool down);
 	virtual void sendMouseWheel(int dx, int dy);
 	virtual void pasteText(const QString &text);
@@ -77,6 +83,11 @@ public:
 	// Virtual media (Capability::VirtualMedia). Every call returns at once; mediaChanged() tells
 	// each new state, and mediaFailed() what the device refused. While a change is on its way,
 	// mediaState().working is set.
+	// Stream settings (Capability::StreamSettings): what the device told of them, empty until
+	// it did. streamSettingsChanged() follows each change, also one made elsewhere.
+	virtual QList<StreamSetting> streamSettings() const;
+	virtual void setStreamSetting(const QString &id, int value);
+
 	virtual MediaState mediaState() const;
 	virtual void refreshMedia();
 	// Shows an image from the device's store to the machine as a CD (mediaState().canInsert).
@@ -108,6 +119,7 @@ signals:
 	void clipboardFilesReceived(const QStringList &paths);
 	// Something a person should know about the shared clipboard: a copy too large to fetch.
 	void clipboardNotice(const QString &message);
+	void streamSettingsChanged();
 	void mediaChanged();
 	void mediaFailed(const QString &message);
 	// From a device whose picture has no mouse pointer in it (a remote desktop, which sends the

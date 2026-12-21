@@ -35,6 +35,9 @@ concurrency:
 
 env:
   QT_VERSION: '6.12.1'
+  # The Qt modules beyond the essential ones. They are in the Windows cache's key: a kit cached
+  # before a module was added does not hold it.
+  QT_MODULES: qtwebsockets qtmultimedia
 
 jobs:
   # Built on the oldest Ubuntu the build machines offer: the AppImage runs on systems as new as
@@ -66,7 +69,7 @@ jobs:
       - uses: jurplel/install-qt-action@b344308e4483fc892e0d27b3cd1b173ebdd95f06 # v4
         with:
           version: ${{ env.QT_VERSION }}
-          modules: qtwebsockets qtmultimedia
+          modules: ${{ env.QT_MODULES }}
           cache: true
       - name: Build
         run: |
@@ -116,10 +119,10 @@ jobs:
         id: qt
         with:
           path: C:\Qt
-          key: qt-${{ env.QT_VERSION }}-${{ matrix.kit }}-${{ hashFiles('scripts/ci-get-qt-windows.py') }}
+          key: qt-${{ env.QT_VERSION }}-${{ matrix.kit }}-${{ env.QT_MODULES }}-${{ hashFiles('scripts/ci-get-qt-windows.py') }}
       - name: Qt
         if: steps.qt.outputs.cache-hit != 'true'
-        run: python scripts/ci-get-qt-windows.py ${{ env.QT_VERSION }} ${{ matrix.kit }} C:\Qt qtwebsockets qtmultimedia
+        run: python scripts/ci-get-qt-windows.py ${{ env.QT_VERSION }} ${{ matrix.kit }} C:\Qt ${{ env.QT_MODULES }}
       - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         id: ffmpeg
         with:
@@ -266,7 +269,7 @@ jobs:
       - uses: jurplel/install-qt-action@b344308e4483fc892e0d27b3cd1b173ebdd95f06 # v4
         with:
           version: ${{ env.QT_VERSION }}
-          modules: qtwebsockets qtmultimedia
+          modules: ${{ env.QT_MODULES }}
           cache: true
       - name: Build
         run: |
@@ -280,21 +283,11 @@ jobs:
         run: |
           app=build/unix/bin/kvmux.app
           cp build/unix/bin/kvmux-cli "$app/Contents/MacOS/"
-          "$QT_ROOT_DIR/bin/macdeployqt" "$app" -executable="$app/Contents/MacOS/kvmux-cli" -libpath="$HOME/deps/lib"
           # Qt Multimedia is used for its sound output alone, which is in the framework itself.
-          # Its plugins for pictures and files, and the FFmpeg they bring, are not: out with
-          # them, and then with every library that nothing in the app names any more.
-          rm -rf "$app/Contents/PlugIns/multimedia"
-          while :; do
-            removed=0
-            for library in "$app"/Contents/Frameworks/*.dylib; do
-              name=$(basename "$library")
-              if ! find "$app" -type f ! -name "$name" \( -name '*.dylib' -o -perm +111 \) -exec otool -L {} + | grep -F "/$name " > /dev/null; then
-                echo "not needed: $name"; rm "$library"; removed=1
-              fi
-            done
-            [ $removed = 1 ] || break
-          done
+          # Its plugins for pictures and files stay out, and with them Qt's own FFmpeg, whose
+          # libraries have the same names as the ones built here.
+          mv "$QT_ROOT_DIR/plugins/multimedia" "$RUNNER_TEMP/qt-multimedia-plugins"
+          "$QT_ROOT_DIR/bin/macdeployqt" "$app" -executable="$app/Contents/MacOS/kvmux-cli" -libpath="$HOME/deps/lib"
           # Nothing in the app may still point at this machine's Homebrew or home folder.
           if find "$app" -type f \( -name '*.dylib' -o -perm +111 \) -exec otool -L {} + | grep -E '/opt/homebrew|/usr/local/|/Users/'; then
             echo "The app still uses a library from this machine"; exit 1

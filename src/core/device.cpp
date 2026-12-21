@@ -19,6 +19,9 @@ void Device::sendMouseMoveAbsolute(double, double) {}
 void Device::sendMouseMoveRelative(int, int) {}
 void Device::setMouseRelative(bool) {}
 void Device::audioWantedChanged(bool) {}
+QList<StreamSetting> Device::streamSettings() const { return {}; }
+void Device::setStreamSetting(const QString &, int) {}
+void Device::setScreenSize(const QSize &, int) {}
 
 void Device::retainAudio()
 {

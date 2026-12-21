@@ -58,6 +58,8 @@ enum class Capability {
 	Clipboard = 1 << 8,    // the machine's clipboard can be shared with this computer's
 	VirtualMedia = 1 << 7, // a drive the device shows to the machine, from image files it stores
 	Audio = 1 << 9,        // the machine's sound can be heard here
+	Resize = 1 << 10,      // the machine's screen can be given another size while it is shown
+	StreamSettings = 1 << 11, // how the device compresses its video can be set (bit rate and the like)
 };
 Q_DECLARE_FLAGS(Capabilities, Capability)
 Q_DECLARE_OPERATORS_FOR_FLAGS(Capabilities)
@@ -70,6 +72,18 @@ struct PortInfo {
 	QString detail;        // for a person: what it is, where it runs
 	bool active = false;   // the one this device shows
 	bool available = true; // false: it cannot be opened now (a guest that is stopped)
+};
+
+// One number that says how a device compresses its video: its bit rate, how many pictures a
+// second it makes. They are settings of the device itself, for everyone who watches it.
+struct StreamSetting {
+	QString id;   // the driver's name for it
+	QString name; // for a person
+	QString unit; // after the number: "kbit/s"
+	QString hint; // what it does, in a sentence
+	int value = 0;
+	int minimum = 0;
+	int maximum = 0;
 };
 
 // Virtual media: the device plays a USB drive for the machine behind it, in one of two ways.

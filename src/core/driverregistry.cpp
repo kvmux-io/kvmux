@@ -70,6 +70,8 @@ void registerBuiltinDrivers()
 		QStringLiteral("A Windows login; DOMAIN\\user for a domain account"),
 		{{QStringLiteral("width"), QStringLiteral("Width"), QStringLiteral("Of the remote desktop, in pixels; 1920 when empty")},
 		 {QStringLiteral("height"), QStringLiteral("Height"), QStringLiteral("1080 when empty")},
+		 {QStringLiteral("sound"), QStringLiteral("Sound"), QStringLiteral("Where the remote desktop's sound plays"),
+			{{QString(), QStringLiteral("On this computer")}, {QStringLiteral("off"), QStringLiteral("At the remote machine")}}},
 		 {QStringLiteral("clipboard"), QStringLiteral("Clipboard"), QStringLiteral("Which way copied things cross"),
 			{{QString(), QStringLiteral("From this computer to the remote desktop")}, {QStringLiteral("receive"), QStringLiteral("From the remote desktop to this computer")},
 			 {QStringLiteral("both"), QStringLiteral("Both ways")}, {QStringLiteral("off"), QStringLiteral("Not shared")}}},

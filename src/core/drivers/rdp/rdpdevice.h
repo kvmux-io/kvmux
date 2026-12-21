@@ -15,7 +15,9 @@ struct RdpLink;
 //
 // The device's address is the machine (rdp://pc.example, port 3389 unless given). User and
 // password are a Windows login; "DOMAIN\user" names a domain. Its settings ("extra"):
-//   width, height  the size of the remote desktop; 1920 x 1080 when empty
+//   width, height  the size of the remote desktop; 1920 x 1080 when empty. setScreenSize()
+//                  changes it while connected, where the server allows that (Windows 8.1 and
+//                  later do)
 //   sound          "off" leaves the sound at the machine's own speakers; otherwise it comes here
 //   clipboard      which way copied things go: "send" (to the remote desktop; the default),
 //                  "receive", "both" or "off"
@@ -42,6 +44,7 @@ public:
 
 	void sendKey(quint16 hidUsage, bool down) override;
 	void sendMouseMoveAbsolute(double x, double y) override;
+	void setScreenSize(const QSize &size, int scalePercent) override;
 	void sendMouseButton(MouseButton button, bool down) override;
 	void sendMouseWheel(int dx, int dy) override;
 	void pasteText(const QString &text) override;
@@ -59,6 +62,8 @@ private:
 
 	std::shared_ptr<RdpLink> m_link; // shared with the FreeRDP thread, which outlives a close()
 	bool m_videoWanted = false;
+	QSize m_screenSize; // asked for with setScreenSize(); empty: as the device is set up
+	int m_screenScale = 100;
 	QString m_clipboardText; // this computer's, for the next connection too
 	QByteArray m_clipboardImage; // the same, a picture as Windows' CF_DIB
 	QStringList m_clipboardPaths; // the same, files and folders; one of the three at most

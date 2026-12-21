@@ -6,6 +6,7 @@
 #include "actionsdialog.h"
 #include "certificateprompt.h"
 #include "mediadialog.h"
+#include "streamdialog.h"
 
 #include "controlbanner.h"
 #include "fullscreenbar.h"
@@ -90,6 +91,7 @@ SessionWindow::SessionWindow(Session *session, QWidget *parent)
 	connect(recorder, &Recorder::started, this, &SessionWindow::updateRecording);
 	connect(recorder, &Recorder::stopped, this, [this](const QString &file, const QString &error) {
 		updateRecording();
+		applyScreenSize(); // held back while the recording ran
 		if (error.isEmpty())
 			statusBar()->showMessage(tr("Recording saved: %1").arg(QDir::toNativeSeparators(file)), 10000);
 		else
@@ -239,6 +241,8 @@ bool SessionWindow::eventFilter(QObject *watched, QEvent *event)
 	if (watched == m_view && event->type() == QEvent::Resize) {
 		m_banner->place();
 		m_recordBadge->move(m_view->width() - m_recordBadge->width() - 12, 12);
+		if (m_matchWindow && m_matchWindow->isChecked())
+			m_screenSizeTimer.start(); // again with each step of a drag: it fires once the drag rests
 	}
 	return QMainWindow::eventFilter(watched, event);
 }
@@ -259,10 +263,19 @@ void SessionWindow::buildMenus()
 		});
 		media->setObjectName(QStringLiteral("virtualMedia"));
 	}
+	if (m_device->capabilities().testFlag(Capability::StreamSettings)) {
+		QAction *stream = session->addAction(tr("Stream Settings..."), this, [this] {
+			m_view->releaseAllKeys();
+			auto *dialog = new StreamDialog(m_device, this);
+			dialog->setAttribute(Qt::WA_DeleteOnClose);
+			dialog->show(); // beside the picture, which shows what a change does
+		});
+		stream->setObjectName(QStringLiteral("streamSettings"));
+	}
 	session->addSeparator();
 	m_record = session->addAction(tr("Start Recording..."), this, &SessionWindow::toggleRecording);
 	m_record->setObjectName(QStringLiteral("record"));
-	m_record->setShortcut(QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_R)); // works in full screen too
+	m_record->setShortcut(QKeySequence(Qt::CTRL | Qt::ALT | Qt::SHIFT | Qt::Key_R)); // works in full screen too
 	if (m_device->capabilities().testFlag(Capability::Audio)) {
 		QAction *sound = session->addAction(tr("Record Sound"));
 		sound->setObjectName(QStringLiteral("recordSound"));
@@ -295,7 +308,7 @@ void SessionWindow::buildMenus()
 			connect(action, &QAction::triggered, this, [name] { QSettings().setValue(QStringLiteral("record/quality"), name); });
 		}
 		quality->addSeparator();
-		QAction *note = quality->addAction(tr("A KVM's own video is saved as it arrives"));
+		QAction *note = quality->addAction(tr("A KVM's own video is saved as it arrives; its quality is in Stream Settings"));
 		note->setEnabled(false);
 	}
 	session->addSeparator();
@@ -349,6 +362,26 @@ void SessionWindow::buildMenus()
 		QSettings().setValue(QStringLiteral("view/smallPointer"), on);
 		m_view->setSmallPointer(on);
 	});
+
+	if (m_device->capabilities().testFlag(Capability::Resize)) {
+		// The machine's screen takes the size of the picture's place in this window, so that
+		// nothing is scaled. Remembered for each device.
+		const QString key = QStringLiteral("matchWindow/%1").arg(m_device->config().id);
+		m_matchWindow = view->addAction(tr("Match Window Size"));
+		m_matchWindow->setObjectName(QStringLiteral("matchWindowSize"));
+		m_matchWindow->setCheckable(true);
+		m_matchWindow->setChecked(settings.value(key, false).toBool());
+		m_matchWindow->setToolTip(tr("The remote screen takes this window's size. While a recording runs, it keeps the size it has."));
+		m_screenSizeTimer.setSingleShot(true);
+		m_screenSizeTimer.setInterval(350);
+		connect(&m_screenSizeTimer, &QTimer::timeout, this, &SessionWindow::applyScreenSize);
+		connect(m_matchWindow, &QAction::toggled, this, [this, key](bool on) {
+			QSettings().setValue(key, on);
+			applyScreenSize();
+		});
+		if (m_matchWindow->isChecked())
+			m_screenSizeTimer.start();
+	}
 
 	if (m_device->capabilities().testFlag(Capability::Audio)) {
 		// The machine's sound, on this computer's speakers. Remembered for each device.
@@ -454,6 +487,24 @@ void SessionWindow::toggleRecording()
 	}
 	updateRecording();
 	m_view->setFocus();
+}
+
+// Gives the machine's screen the size of the picture's place in the window, in the display's
+// own pixels and with the display's scale, or the device's own size again when that is switched
+// off. Not while a recording runs: a video file holds pictures of one size.
+void SessionWindow::applyScreenSize()
+{
+	if (!m_matchWindow || (m_session && m_session->recorder()->isRecording()))
+		return;
+	if (!m_matchWindow->isChecked()) {
+		m_device->setScreenSize(QSize());
+		return;
+	}
+	const qreal ratio = m_view->devicePixelRatioF();
+	const QSize pixels = (QSizeF(m_view->size()) * ratio).toSize();
+	if (pixels.width() < 200 || pixels.height() < 200)
+		return; // a window on its way to the taskbar
+	m_device->setScreenSize(pixels, qRound(ratio * 4) * 25);
 }
 
 // The marks of a running recording: the menu item, the badge over the picture, the status line.

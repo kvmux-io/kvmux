@@ -37,6 +37,8 @@ class JanusAudio;
 //   GET  /api/info?fields=system              the model: the Comet Q (GL-RMQ1) has no CD
 //   POST /api/msd/write?image=                the body becomes an image in the store
 //   POST /api/msd/remove?image=
+//   GET  /api/streamer                        how the video is compressed: params, and limits
+//   POST /api/streamer/set_params?h264_bitrate=  one of them, for all the device's clients
 //   POST /api/hid/set_params?mouse_output=    usb: a mouse that reports places; usb_rel: one
 //                                             that reports movement. For all its clients.
 //   WS   /janus/ws                            the machine's sound, over WebRTC: see JanusAudio.
@@ -63,6 +65,9 @@ public:
 	void sendMouseWheel(int dx, int dy) override;
 	void pasteText(const QString &text) override;
 
+	QList<StreamSetting> streamSettings() const override { return m_streamSettings; }
+	void setStreamSetting(const QString &id, int value) override;
+
 	MediaState mediaState() const override { return m_msd; }
 	void refreshMedia() override;
 	void insertMedia(const QString &image) override;
@@ -80,6 +85,7 @@ protected:
 
 private:
 	void startAudio();
+	void readStreamSettings();
 	void stopAudio();
 	QUrl apiUrl(const QString &path, bool webSocket = false) const;
 	void allowSelfSigned(QNetworkReply *reply);
@@ -110,6 +116,7 @@ private:
 	QPointer<QNetworkReply> m_upload;
 	Codec m_codec = Codec::H264;
 	bool m_mouseRelative = false; // this object made the device a relative mouse
+	QList<StreamSetting> m_streamSettings;
 	JanusAudio *m_audio = nullptr; // while somebody wants the sound and the device is connected
 	QTimer m_audioRetry;
 };

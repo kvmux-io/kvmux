@@ -65,11 +65,74 @@ GlkvmDevice::~GlkvmDevice()
 Capabilities GlkvmDevice::capabilities() const
 {
 	Capabilities can = Capability::Video | Capability::Keyboard | Capability::MouseAbsolute | Capability::MouseRelative
-		| Capability::PasteText | Capability::VirtualMedia;
+		| Capability::PasteText | Capability::VirtualMedia | Capability::StreamSettings;
 #ifdef KVMUX_HAVE_WEBRTC
 	can |= Capability::Audio;
 #endif
 	return can;
+}
+
+// The streamer's settings that are plain numbers with limits. kvmd names the bit rate and the
+// key frames after H.264; they hold for H.265 too.
+void GlkvmDevice::readStreamSettings()
+{
+	QNetworkRequest request(apiUrl(QStringLiteral("/api/streamer")));
+	request.setRawHeader("Cookie", "auth_token=" + m_token);
+	request.setTransferTimeout(10000);
+	QNetworkReply *reply = m_network->get(request);
+	allowSelfSigned(reply);
+	connect(reply, &QNetworkReply::finished, this, [this, reply] {
+		reply->deleteLater();
+		if (reply->error() != QNetworkReply::NoError || state() != State::Connected)
+			return;
+		const QJsonObject result = QJsonDocument::fromJson(reply->readAll()).object().value(QLatin1String("result")).toObject();
+		const QJsonObject params = result.value(QLatin1String("params")).toObject();
+		const QJsonObject limits = result.value(QLatin1String("limits")).toObject();
+		const struct {
+			const char *id;
+			QString name, unit, hint;
+		} known[] = {
+			{"h264_bitrate", tr("Bit rate"), tr("kbit/s"), tr("More bits give a cleaner picture, above all while it moves, and need a faster network.")},
+			{"desired_fps", tr("Pictures a second"), QString(), tr("The most the device sends; 0 leaves it to the device.")},
+			{"h264_gop", tr("Key frame every"), tr("pictures"), tr("A whole picture this often; the ones between hold only what changed. A recording begins with one.")},
+		};
+		QList<StreamSetting> settings;
+		for (const auto &one : known) {
+			const QString id = QLatin1String(one.id);
+			const QJsonObject limit = limits.value(id).toObject();
+			if (!params.contains(id) || !limit.contains(QLatin1String("max")))
+				continue;
+			settings.append({id, one.name, one.unit, one.hint, params.value(id).toInt(), limit.value(QLatin1String("min")).toInt(),
+				limit.value(QLatin1String("max")).toInt()});
+		}
+		m_streamSettings = settings;
+		emit streamSettingsChanged();
+	});
+}
+
+void GlkvmDevice::setStreamSetting(const QString &id, int value)
+{
+	if (state() != State::Connected)
+		return;
+	for (const StreamSetting &known : std::as_const(m_streamSettings)) {
+		if (known.id != id)
+			continue;
+		QUrl url = apiUrl(QStringLiteral("/api/streamer/set_params"));
+		url.setQuery(QUrlQuery{{id, QString::number(qBound(known.minimum, value, known.maximum))}});
+		QNetworkRequest request(url);
+		request.setRawHeader("Cookie", "auth_token=" + m_token);
+		request.setTransferTimeout(10000);
+		QNetworkReply *reply = m_network->post(request, QByteArray());
+		allowSelfSigned(reply);
+		connect(reply, &QNetworkReply::finished, this, [this, reply, id] {
+			reply->deleteLater();
+			if (reply->error() != QNetworkReply::NoError)
+				qCWarning(lcGlkvm).noquote() << config().name << "did not take" << id << ":" << reply->errorString();
+			if (state() == State::Connected)
+				readStreamSettings(); // what the device made of it
+		});
+		return;
+	}
 }
 
 void GlkvmDevice::audioWantedChanged(bool wanted)
@@ -232,6 +295,7 @@ void GlkvmDevice::openSession()
 		m_heartbeat.start();
 		setState(State::Connected);
 		startAudio();
+		readStreamSettings();
 		if (m_videoWanted)
 			openMedia();
 	});

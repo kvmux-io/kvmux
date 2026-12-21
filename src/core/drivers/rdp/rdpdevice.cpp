@@ -37,7 +37,9 @@
 #include <freerdp/channels/rdpsnd.h>
 #include <freerdp/client/channels.h>
 #include <freerdp/client/cliprdr.h>
+#include <freerdp/channels/disp.h>
 #include <freerdp/client/cmdline.h>
+#include <freerdp/client/disp.h>
 #include <freerdp/client/rdpsnd.h>
 #include <freerdp/freerdp.h>
 #include <freerdp/codec/audio.h>
@@ -282,6 +284,9 @@ struct RdpLink : std::enable_shared_from_this<RdpLink> {
 	std::atomic<bool> framePending{false}; // a picture is on its way to the device's thread
 	std::atomic<bool> refresh{false};      // the device wants the picture as it is now
 	std::atomic<bool> audioWanted{false};  // somebody listens: the sound goes on to the device
+	QSize screenSize;                      // under the mutex: the size asked for; empty: as set up
+	int screenScale = 100;                 // the same
+	std::atomic<bool> screenSizeChanged{false};
 	QString clipboardText;                 // this computer's, under the mutex
 	QByteArray clipboardImage;             // the same, a picture as CF_DIB
 	QStringList clipboardPaths;            // the same, files and folders; one of the three at most
@@ -315,6 +320,10 @@ struct RdpLink : std::enable_shared_from_this<RdpLink> {
 	UINT32 fetchStream = 0;
 	int fetchCount = 0; // makes each copy's folder
 	CliprdrClientContext *clipboard = nullptr;             // once the server is ready for it
+	DispClientContext *display = nullptr;                  // once the server said it takes new sizes
+	int sentScale = 100;
+	QSize configuredSize;                                  // the device's own setting
+	void sendScreenSize();
 
 	static RdpLink *of(rdpContext *context) { return reinterpret_cast<RdpContext *>(context)->link; }
 
@@ -531,6 +540,18 @@ void RdpLink::postDisconnect(freerdp *instance)
 // something is pasted; this side asks at once, so that this computer's clipboard has the text.
 void RdpLink::channelConnected(void *context, const ChannelConnectedEventArgs *e)
 {
+	if (strcmp(e->name, DISP_DVC_CHANNEL_NAME) == 0) {
+		// The channel for a new screen size. It can be used once the server has told its limits.
+		auto *display = static_cast<DispClientContext *>(e->pInterface);
+		display->custom = of(static_cast<rdpContext *>(context));
+		display->DisplayControlCaps = [](DispClientContext *display, UINT32, UINT32, UINT32) -> UINT {
+			auto *link = static_cast<RdpLink *>(display->custom);
+			link->display = display;
+			link->sendScreenSize(); // a size asked for before the channel was there
+			return CHANNEL_RC_OK;
+		};
+		return;
+	}
 	if (strcmp(e->name, CLIPRDR_SVC_CHANNEL_NAME) != 0) {
 		freerdp_client_OnChannelConnectedEventHandler(context, e);
 		return;
@@ -817,6 +838,10 @@ void RdpLink::endFetch(bool complete)
 
 void RdpLink::channelDisconnected(void *context, const ChannelDisconnectedEventArgs *e)
 {
+	if (strcmp(e->name, DISP_DVC_CHANNEL_NAME) == 0) {
+		of(static_cast<rdpContext *>(context))->display = nullptr;
+		return;
+	}
 	if (strcmp(e->name, CLIPRDR_SVC_CHANNEL_NAME) != 0) {
 		freerdp_client_OnChannelDisconnectedEventHandler(context, e);
 		return;
@@ -826,6 +851,33 @@ void RdpLink::channelDisconnected(void *context, const ChannelDisconnectedEventA
 	link->endFetch(false);
 	link->sentFile.close();
 	link->sentOpen = -1;
+}
+
+// Asks the server for the screen size the device wants now. The server answers by resizing
+// the desktop, which arrives like any other change of the picture.
+void RdpLink::sendScreenSize()
+{
+	QSize size;
+	int scale = 100;
+	{
+		std::lock_guard lock(mutex);
+		size = screenSize.isEmpty() ? configuredSize : screenSize;
+		scale = screenScale;
+	}
+	if (!display || !live || !live->gdi || size.isEmpty())
+		return;
+	// What the protocol allows: 200 to 8192, an even width, and a scale of 100 to 500.
+	const int width = qBound(200, size.width(), 8192) & ~1, height = qBound(200, size.height(), 8192);
+	if (width == live->gdi->width && height == live->gdi->height && scale == sentScale)
+		return;
+	DISPLAY_CONTROL_MONITOR_LAYOUT layout = {};
+	layout.Flags = DISPLAY_CONTROL_MONITOR_PRIMARY;
+	layout.Width = UINT32(width);
+	layout.Height = UINT32(height);
+	layout.DesktopScaleFactor = UINT32(qBound(100, scale, 500));
+	layout.DeviceScaleFactor = 100;
+	if (display->SendMonitorLayout(display, 1, &layout) == CHANNEL_RC_OK)
+		sentScale = scale;
 }
 
 // Tells the server what this computer's clipboard has for it: text, a picture, files, or nothing.
@@ -936,7 +988,8 @@ bool RdpLink::configure(rdpSettings *settings)
 	if (!sizeOk || height < 480 || height > 8192)
 		height = 1080;
 
-	bool ok = freerdp_settings_set_string(settings, FreeRDP_ServerHostname, config.url.host().toUtf8().constData());
+	bool ok = true;
+	ok = ok && freerdp_settings_set_string(settings, FreeRDP_ServerHostname, config.url.host().toUtf8().constData());
 	ok = ok && freerdp_settings_set_uint32(settings, FreeRDP_ServerPort, UINT32(config.url.port(3389)));
 	ok = ok && freerdp_settings_set_string(settings, FreeRDP_Username, user.toUtf8().constData());
 	ok = ok && freerdp_settings_set_string(settings, FreeRDP_Password, config.password.toUtf8().constData());
@@ -944,6 +997,20 @@ bool RdpLink::configure(rdpSettings *settings)
 		ok = ok && freerdp_settings_set_string(settings, FreeRDP_Domain, domain.toUtf8().constData());
 	// The settings of a fast network: full colour, and the graphics pipeline with its codecs.
 	ok = ok && freerdp_set_connection_type(settings, CONNECTION_TYPE_LAN);
+	configuredSize = QSize(width, height);
+	{
+		// A size asked for before this connection: start with it.
+		std::lock_guard lock(mutex);
+		if (!screenSize.isEmpty()) {
+			width = qBound(200, screenSize.width(), 8192) & ~1;
+			height = qBound(200, screenSize.height(), 8192);
+			sentScale = screenScale;
+			ok = ok && freerdp_settings_set_uint32(settings, FreeRDP_DesktopScaleFactor, UINT32(qBound(100, screenScale, 500)));
+			ok = ok && freerdp_settings_set_uint32(settings, FreeRDP_DeviceScaleFactor, 100);
+		}
+	}
+	ok = ok && freerdp_settings_set_bool(settings, FreeRDP_SupportDisplayControl, TRUE);
+	ok = ok && freerdp_settings_set_bool(settings, FreeRDP_DynamicResolutionUpdate, TRUE);
 	ok = ok && freerdp_settings_set_uint32(settings, FreeRDP_DesktopWidth, UINT32(width));
 	ok = ok && freerdp_settings_set_uint32(settings, FreeRDP_DesktopHeight, UINT32(height));
 	ok = ok && freerdp_settings_set_uint32(settings, FreeRDP_ColorDepth, 32);
@@ -1116,6 +1183,8 @@ void RdpLink::run()
 			applyInputs(made);
 			if (clipboardChanged.exchange(false))
 				offerClipboard();
+			if (screenSizeChanged.exchange(false))
+				sendScreenSize();
 			if (!freerdp_check_event_handles(made))
 				break;
 			if (dirty && videoWanted && sinceFrame.elapsed() >= kFrameInterval)
@@ -1150,10 +1219,26 @@ RdpDevice::~RdpDevice()
 
 Capabilities RdpDevice::capabilities() const
 {
-	Capabilities can = Capability::Video | Capability::Keyboard | Capability::MouseAbsolute | Capability::PasteText | Capability::Clipboard;
+	Capabilities can = Capability::Video | Capability::Keyboard | Capability::MouseAbsolute | Capability::PasteText | Capability::Clipboard
+		| Capability::Resize;
 	if (config().extra.value(QStringLiteral("sound")).toString().trimmed().toLower() != QLatin1String("off"))
 		can |= Capability::Audio;
 	return can;
+}
+
+void RdpDevice::setScreenSize(const QSize &size, int scalePercent)
+{
+	m_screenSize = size;
+	m_screenScale = scalePercent;
+	if (!m_link)
+		return;
+	{
+		std::lock_guard lock(m_link->mutex);
+		m_link->screenSize = size;
+		m_link->screenScale = scalePercent;
+	}
+	m_link->screenSizeChanged = true;
+	SetEvent(m_link->wake);
 }
 
 void RdpDevice::audioWantedChanged(bool wanted)
@@ -1176,6 +1261,8 @@ void RdpDevice::open()
 	m_link->device = this;
 	m_link->videoWanted = m_videoWanted;
 	m_link->audioWanted = audioWanted();
+	m_link->screenSize = m_screenSize;
+	m_link->screenScale = m_screenScale;
 	m_link->clipboardText = m_clipboardText;
 	m_link->clipboardImage = m_clipboardImage;
 	m_link->clipboardPaths = m_clipboardPaths;
