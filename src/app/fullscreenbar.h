@@ -4,12 +4,14 @@
 #include <QTimer>
 #include <QWidget>
 
+class QBoxLayout;
 class QLabel;
 class QMenu;
 class QToolButton;
 
 // The small bar that slides in at a screen edge in full screen, where there is no menu: the
-// device's name, every menu of the window, the pane, and the way out.
+// device's name, every menu of the window, the pane, and the way out, each with a small picture.
+// At the top or bottom it is a row; at a side it is a column, and its menus open beside it.
 //
 // A window of its own, not a child of the picture: the video is drawn in a native window, which
 // would cover a child. It never takes the keyboard focus, so typing keeps going to the device.
@@ -33,12 +35,20 @@ signals:
 	void exitFullScreenRequested();
 	void paneRequested(); // show or hide the pane at the side
 
+protected:
+	void paintEvent(QPaintEvent *event) override;
+
 private:
 	bool pointerOnEdge(const QPointF &position) const;
 	void reveal();
 	void checkHide();
+	void showMenu(QToolButton *button, QMenu *menu);
+	void paintIcons();
 
 	QWidget *m_owner = nullptr;
+	QBoxLayout *m_layout = nullptr; // a row at the top or bottom, a column at a side
+	QLabel *m_name = nullptr;
+	QList<QToolButton *> m_buttons; // each with its icon's name in the property "barIcon"
 	Qt::Edge m_edge = Qt::TopEdge;
 	QTimer m_dwell; // the pointer must rest on the edge this long: screens have menus up there
 	QTimer m_hide;

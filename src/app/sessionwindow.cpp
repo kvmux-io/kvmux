@@ -281,6 +281,7 @@ void SessionWindow::buildMenus()
 {
 	// No "&" accelerators: Alt belongs to the device.
 	QMenu *session = menuBar()->addMenu(tr("Session"));
+	session->setObjectName(QStringLiteral("sessionMenu"));
 	QAction *again = session->addAction(tr("Reconnect"), this, &SessionWindow::reconnect);
 	again->setShortcut(QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_R));
 	m_giveControl = session->addAction(tr("Give Control Back to the Agent"), this, [this] { m_session->setControl(Session::Control::Agent); });
@@ -369,6 +370,7 @@ void SessionWindow::buildMenus()
 	// The device's own actions, as saved when the session opened.
 	if (!m_device->config().actions.isEmpty()) {
 		QMenu *actions = menuBar()->addMenu(tr("Actions"));
+		actions->setObjectName(QStringLiteral("actionsMenu"));
 		for (const DeviceAction &action : m_device->config().actions) {
 			actions->addAction(action.name, this, [this, action] {
 				statusBar()->showMessage(tr("%1: running...").arg(action.name));
@@ -378,6 +380,7 @@ void SessionWindow::buildMenus()
 	}
 
 	QMenu *view = menuBar()->addMenu(tr("View"));
+	view->setObjectName(QStringLiteral("viewMenu"));
 	QAction *fullScreen = view->addAction(tr("Full Screen"), this, &SessionWindow::toggleFullScreen);
 	fullScreen->setShortcut(QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_Return));
 	QAction *panel = view->addAction(tr("Side Panel"), this, [this] { m_pane->toggle(); });
@@ -462,6 +465,7 @@ void SessionWindow::buildMenus()
 	}
 
 	QMenu *keys = menuBar()->addMenu(tr("Keys"));
+	keys->setObjectName(QStringLiteral("keysMenu"));
 	if (KeyGrab::isSupported()) {
 		QAction *grab = keys->addAction(tr("Send System Keys to Device"));
 		grab->setCheckable(true);

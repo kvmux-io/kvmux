@@ -50,11 +50,17 @@ QSpinBox::up-button:hover, QSpinBox::down-button:hover { background: @hover; }
 QSpinBox::up-arrow { image: url(:/style/arrow-up.png); width: 10px; height: 6px; }
 QSpinBox::down-arrow { image: url(:/style/arrow-down.png); width: 10px; height: 6px; }
 QComboBox QLineEdit { border: none; background: transparent; padding: 0; min-height: 0; }
+/* A list under the box, not a menu over it: the menu kind keeps a square strip above and below. */
+QComboBox { combobox-popup: 0; }
 QComboBox::drop-down { border: none; width: 24px; }
 QComboBox QAbstractItemView {
 	background: @surface; border: 1px solid @border; border-radius: 8px; padding: 4px; outline: none;
 	selection-background-color: @accent; selection-color: @onAccent;
 }
+QComboBoxPrivateContainer { background: transparent; border: none; }
+QComboBox QAbstractItemView::item { padding: 6px 8px; border-radius: 6px; }
+QComboBox QAbstractItemView::item:hover { background: @raised; }
+QComboBox QAbstractItemView::item:selected { background: @accent; color: @onAccent; }
 QComboBox::down-arrow { image: url(:/style/arrow-down.png); width: 10px; height: 6px; margin-right: 8px; }
 QPlainTextEdit, QTextEdit {
 	background: @surface; border: 1px solid @border; border-radius: 7px; padding: 4px 6px;
@@ -109,6 +115,7 @@ QScrollBar::handle:vertical:hover { background: @faint; }
 QScrollBar::add-line, QScrollBar::sub-line, QScrollBar::add-page, QScrollBar::sub-page { background: transparent; height: 0; width: 0; }
 
 /* The bar at the screen edge in full screen */
-FullScreenBar { background: @surface; border: 1px solid @border; border-radius: 0; }
-FullScreenBar QToolButton { background: transparent; border: none; padding: 5px 10px; }
+FullScreenBar { background: transparent; border: none; }
+FullScreenBar QLabel#barName { font-weight: 600; }
+FullScreenBar QToolButton { background: transparent; border: none; border-radius: 6px; padding: 5px 10px; text-align: left; }
 FullScreenBar QToolButton:hover { background: @hover; }

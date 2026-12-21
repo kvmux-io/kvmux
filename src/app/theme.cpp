@@ -2,11 +2,15 @@
 #include "theme.h"
 
 #include <QApplication>
+#include <QComboBox>
+#include <QEvent>
+#include <QWidget>
 #include <QFile>
 #include <QPalette>
 #include <QSettings>
 #include <QStyleFactory>
 #include <QStyleHints>
+#include <QStyledItemDelegate>
 
 namespace {
 
@@ -42,11 +46,30 @@ Theme *Theme::instance()
 void Theme::install(QApplication *app)
 {
 	m_app = app;
+	app->installEventFilter(this); // for the windows of drop-down lists, see eventFilter
 	// One style everywhere, so that the style sheet meets the same widgets on every system.
 	app->setStyle(QStyleFactory::create(QStringLiteral("Fusion")));
 	m_choice = Choice(qBound(0, QSettings().value(QStringLiteral("view/appearance"), 0).toInt(), 2));
 	connect(app->styleHints(), &QStyleHints::colorSchemeChanged, this, &Theme::apply);
 	setChoice(m_choice);
+}
+
+// A menu, and the list of a drop-down, open in a window of their own, a plain rectangle with a
+// shadow. The style sheet rounds what is inside it, so the window has to be see-through and
+// bare, or its square corners show behind the round ones.
+bool Theme::eventFilter(QObject *watched, QEvent *event)
+{
+	if (event->type() == QEvent::Polish && watched->isWidgetType() && (watched->inherits("QComboBoxPrivateContainer") || watched->inherits("QMenu"))) {
+		auto *popup = static_cast<QWidget *>(watched);
+		popup->setWindowFlags(popup->windowFlags() | Qt::FramelessWindowHint | Qt::NoDropShadowWindowHint);
+		popup->setAttribute(Qt::WA_TranslucentBackground);
+	}
+	// The style sheet's rules for the rows of that list reach only a styled delegate.
+	if (event->type() == QEvent::Polish) {
+		if (auto *combo = qobject_cast<QComboBox *>(watched); combo && !qobject_cast<QStyledItemDelegate *>(combo->itemDelegate()))
+			combo->setItemDelegate(new QStyledItemDelegate(combo));
+	}
+	return QObject::eventFilter(watched, event);
 }
 
 void Theme::setChoice(Choice choice)
