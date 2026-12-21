@@ -53,6 +53,7 @@
 #include <winpr/wlog.h>
 
 Q_LOGGING_CATEGORY(lcRdp, "kvmux.rdp")
+Q_LOGGING_CATEGORY(lcRdpSound, "kvmux.rdp.sound")
 
 namespace kvmux {
 
@@ -418,6 +419,7 @@ BOOL soundOpen(rdpsndDevicePlugin *plugin, const AUDIO_FORMAT *format, UINT32)
 	auto *sound = reinterpret_cast<RdpSound *>(plugin);
 	sound->channels = format->nChannels;
 	sound->resampler.reset(int(format->nSamplesPerSec), format->nChannels);
+	qCDebug(lcRdp) << "sound opens:" << format->nSamplesPerSec << "Hz," << format->nChannels << "channels";
 	return TRUE;
 }
 
@@ -427,6 +429,7 @@ UINT soundPlay(rdpsndDevicePlugin *plugin, const BYTE *data, size_t size)
 	if (!sound->link->audioWanted)
 		return 0;
 	const size_t frames = size / (2 * size_t(sound->channels));
+	qCDebug(lcRdpSound) << "sound:" << frames << "frames";
 	sound->samples.resize(frames * size_t(sound->channels));
 	memcpy(sound->samples.data(), data, sound->samples.size() * 2); // the server's bytes may lie anywhere
 	const AudioChunk chunk = sound->resampler.convert(sound->samples.data(), qsizetype(frames));
