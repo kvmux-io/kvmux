@@ -91,12 +91,12 @@ RfbClient::RfbClient(QObject *parent) : QObject(parent)
 	// A machine's keyboard takes only so many keys at once: typed text goes out at a steady pace.
 	m_typeTimer.setInterval(8);
 	connect(&m_typeTimer, &QTimer::timeout, this, &RfbClient::typeNext);
-	// A Mac sends a moved window as two updates some 20 ms apart: the window at its new place,
-	// then the area it left. Shown between the two, the picture has the window twice or cut in
-	// half. So a large update waits for its follow-up, and is shown without one after this long.
+	// A Mac sends a fast-moving window in pieces: the window at its new place, then, 20 to 100 ms
+	// later, the areas it left. Shown between them, the picture has the window twice or cut in
+	// half. So after a large update the picture waits until the server has been quiet for a
+	// moment (setSettleTime), though never for long.
 	m_frameTimer.setSingleShot(true);
 	m_frameTimer.setTimerType(Qt::PreciseTimer);
-	m_frameTimer.setInterval(30);
 	connect(&m_frameTimer, &QTimer::timeout, this, [this] {
 		m_heldArea = 0;
 		if (!m_image.isNull())
@@ -882,26 +882,30 @@ void RfbClient::updateDone()
 		requestUpdate(false); // a new screen size: all of it, beside the request already sent
 }
 
+void RfbClient::setSettleTime(int milliseconds)
+{
+	m_settle = qBound(0, milliseconds, 200);
+}
+
 void RfbClient::showUpdate(qint64 area)
 {
-	constexpr qint64 kSmall = 10000; // the pointer and other small changes: neither held nor a follow-up
+	constexpr qint64 kSmall = 10000; // the pointer and other small changes: they neither start nor prolong a wait
 	constexpr qint64 kLarge = 200000;
-	if (m_heldArea > 0) {
-		if (area < kSmall)
-			return; // shown with what is held
-		m_frameTimer.stop();
-		const bool followUp = area < m_heldArea / 2;
-		m_heldArea = 0;
-		emit frame(m_image);
-		if (followUp)
-			return;
-		// As large as the held one: a new step, which may have a follow-up of its own.
-	} else if (area < kLarge) {
+	const bool waiting = m_heldArea > 0;
+	if (m_settle <= 0 || (!waiting && area < kLarge)) {
 		emit frame(m_image);
 		return;
 	}
-	m_heldArea = area;
-	m_frameTimer.start();
+	if (waiting && area < kSmall)
+		return; // shown with what waits
+	if (!waiting) {
+		m_heldArea = area;
+		m_heldClock.start();
+	}
+	// Quiet for the settle time, or four times that since the first piece: a steady stream of
+	// large updates (a video) is still shown several times a second.
+	const qint64 left = qMax<qint64>(1, 4 * m_settle - m_heldClock.elapsed());
+	m_frameTimer.start(int(qMin<qint64>(m_settle, left)));
 }
 
 void RfbClient::requestUpdate(bool incremental)

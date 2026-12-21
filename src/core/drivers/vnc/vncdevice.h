@@ -35,6 +35,9 @@ public:
 	void sendMouseWheel(int dx, int dy) override;
 	void pasteText(const QString &text) override;
 
+	QList<StreamSetting> streamSettings() const override;
+	void setStreamSetting(const QString &id, int value) override;
+
 private:
 	void connectSocket();
 	void dropSocket();

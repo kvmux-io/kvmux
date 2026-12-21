@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "portpage.h"
+#include "noticebar.h"
+#include <QPointer>
 
 #include "certificateprompt.h"
 #include "core/device.h"
@@ -147,11 +149,20 @@ void PortPage::askAboutCertificate(const QByteArray &sha256, const QString &deta
 	if (sha256.isEmpty())
 		return; // nothing to trust; the status line says what failed
 	const bool changed = !m_device->config().tlsFingerprint.isEmpty();
-	if (!askToTrustCertificate(this, m_device->config().name, changed, details))
+	NoticeBar *bar = NoticeBar::of(this);
+	if (!bar)
 		return;
-	emit certificateTrusted(sha256);
-	m_device->trustCertificate(sha256);
-	m_device->open();
+	const QPointer<PortPage> page(this);
+	bar->ask(certificateQuestion(m_device->config().name, changed, details), {
+		{tr("Cancel"), {}, {}, true},
+		{tr("Trust This Certificate"), QStringLiteral("primary"), [page, sha256] {
+			if (!page)
+				return;
+			emit page->certificateTrusted(sha256);
+			page->m_device->trustCertificate(sha256);
+			page->m_device->open();
+		}},
+	}, true);
 }
 
 bool PortPage::save()

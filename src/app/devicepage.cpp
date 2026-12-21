@@ -11,6 +11,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
+#include "noticebar.h"
 #include <QMessageBox>
 #include <QPlainTextEdit>
 #include <QPointer>
@@ -330,7 +331,7 @@ bool DevicePage::save()
 {
 	const QUrl url = addressOf(m_url->text(), m_driver->currentData().toString());
 	if (!url.isValid() || url.host().isEmpty()) {
-		QMessageBox::warning(this, window()->windowTitle(), tr("Enter the device's address, for example %1.").arg(m_url->placeholderText()));
+		NoticeBar::warn(this, tr("Enter the device's address, for example %1.").arg(m_url->placeholderText()));
 		m_url->setFocus();
 		return false;
 	}
@@ -343,7 +344,7 @@ bool DevicePage::save()
 		const bool fits = numbers.size() == 2 && numbers.at(0).toInt() >= 640 && numbers.at(0).toInt() <= 8192
 			&& numbers.at(1).toInt() >= 480 && numbers.at(1).toInt() <= 8192;
 		if (!value.isEmpty() && value != QLatin1String("window") && !fits) {
-			QMessageBox::warning(this, window()->windowTitle(), tr("Choose a screen size from the list, or type one as width x height, from 640 x 480 to 8192 x 8192. For example: 1600 x 900."));
+			NoticeBar::warn(this, tr("Choose a screen size from the list, or type one as width x height, from 640 x 480 to 8192 x 8192. For example: 1600 x 900."));
 			field.value()->setFocus();
 			return false;
 		}
@@ -490,7 +491,7 @@ bool ActionPage::save()
 {
 	const DeviceAction action = collect();
 	if (action.name.isEmpty() || action.target.isEmpty()) {
-		QMessageBox::warning(this, window()->windowTitle(), tr("An action needs a name and %1.").arg(action.kind == QLatin1String("http") ? tr("an address") : tr("a command")));
+		NoticeBar::warn(this, tr("An action needs a name and %1.").arg(action.kind == QLatin1String("http") ? tr("an address") : tr("a command")));
 		return false;
 	}
 	emit done(action);
@@ -499,20 +500,36 @@ bool ActionPage::save()
 
 void runDeviceAction(QWidget *window, const DeviceConfig &device, const DeviceAction &action, std::function<void(const QString &message)> say)
 {
-	const QString title = window->window()->windowTitle();
-	if (action.confirm && QMessageBox::question(window, title, QObject::tr("Run \"%1\" for %2?").arg(action.name, device.name)) != QMessageBox::Yes) {
+	const QPointer<QWidget> asked(window);
+	const auto run = [asked, device, action, say] {
+		if (!asked)
+			return;
+		auto *runner = new ActionRunner(asked);
+		const QString name = action.name;
+		runner->run(device, action, [runner, asked, name, say](bool ok, const QString &message) {
+			runner->deleteLater();
+			if (!asked)
+				return;
+			say(QStringLiteral("%1: %2").arg(name, message));
+			if (!ok)
+				NoticeBar::warn(asked, QObject::tr("\"%1\" did not work.\n%2").arg(name, message));
+		});
+	};
+	if (!action.confirm) {
+		run();
+		return;
+	}
+	const QString question = QObject::tr("Run \"%1\" for %2?").arg(action.name, device.name);
+	if (NoticeBar *bar = NoticeBar::of(window)) {
+		bar->ask(question, {
+			{QObject::tr("Cancel"), {}, [say] { say({}); }, true},
+			{QObject::tr("Run"), QStringLiteral("primary"), run},
+		});
+		return;
+	}
+	if (QMessageBox::question(window, window->window()->windowTitle(), question) != QMessageBox::Yes) {
 		say({});
 		return;
 	}
-	auto *runner = new ActionRunner(window);
-	const QPointer<QWidget> asked(window);
-	const QString name = action.name;
-	runner->run(device, action, [runner, asked, name, title, say](bool ok, const QString &message) {
-		runner->deleteLater();
-		if (!asked)
-			return;
-		say(QStringLiteral("%1: %2").arg(name, message));
-		if (!ok)
-			QMessageBox::warning(asked, title, QObject::tr("\"%1\" did not work.\n%2").arg(name, message));
-	});
+	run();
 }

@@ -20,6 +20,7 @@ qt_add_executable(kvmux WIN32 MACOSX_BUNDLE
 	fullscreenbar.h fullscreenbar.cpp
 	devicelist.h devicelist.cpp
 	aboutpage.h aboutpage.cpp
+	noticebar.h noticebar.cpp
 	portpage.h portpage.cpp
 	sidepane.h sidepane.cpp
 	mediapanel.h mediapanel.cpp

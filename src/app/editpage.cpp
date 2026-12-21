@@ -4,7 +4,9 @@
 #include <QHBoxLayout>
 #include <QKeyEvent>
 #include <QLabel>
+#include "noticebar.h"
 #include <QMessageBox>
+#include <QPointer>
 #include <QPushButton>
 #include <QScrollArea>
 #include <QToolButton>
@@ -62,6 +64,15 @@ void EditPage::goBack()
 {
 	if (!isChanged()) {
 		emit closed();
+		return;
+	}
+	if (NoticeBar *bar = NoticeBar::of(this)) {
+		const QPointer<EditPage> page(this);
+		bar->ask(tr("Keep what you changed?"), {
+			{tr("Cancel"), {}, {}, true},
+			{tr("Discard"), QStringLiteral("danger"), [page] { if (page) emit page->closed(); }},
+			{tr("Save"), QStringLiteral("primary"), [page] { if (page) page->save(); }},
+		});
 		return;
 	}
 	QMessageBox box(QMessageBox::Question, window()->windowTitle(), tr("Keep what you changed?"),

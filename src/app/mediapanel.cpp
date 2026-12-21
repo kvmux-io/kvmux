@@ -8,6 +8,7 @@
 #include <QLabel>
 #include <QListWidget>
 #include <QLocale>
+#include "noticebar.h"
 #include <QMessageBox>
 #include <QProgressBar>
 #include <QPushButton>
@@ -245,8 +246,14 @@ void MediaPanel::remove()
 	const QString image = selectedImage();
 	if (image.isEmpty() || !m_device)
 		return;
-	if (QMessageBox::question(window(), tr("Virtual Media"), tr("Delete %1 from the device?").arg(image)) == QMessageBox::Yes) {
+	const auto remove = [this, image] {
 		m_problem->hide();
-		m_device->removeMedia(image);
-	}
+		if (m_device)
+			m_device->removeMedia(image);
+	};
+	const QString question = tr("Delete %1 from the device?").arg(image);
+	if (NoticeBar *bar = NoticeBar::of(this))
+		bar->ask(question, {{tr("Cancel"), {}, {}, true}, {tr("Delete"), QStringLiteral("danger"), remove}});
+	else if (QMessageBox::question(window(), tr("Virtual Media"), question) == QMessageBox::Yes)
+		remove();
 }

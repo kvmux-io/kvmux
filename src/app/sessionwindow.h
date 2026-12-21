@@ -20,6 +20,7 @@ class QComboBox;
 class QMenu;
 class QPushButton;
 class SidePane;
+class NoticeBar;
 class VideoView;
 
 // One window on one session: the device's picture, the person's keyboard and mouse, and the menu
@@ -76,6 +77,7 @@ private:
 	QAction *m_record = nullptr;
 	QLabel *m_recordBadge = nullptr;  // over the picture, so that full screen shows it too
 	QLabel *m_recordStatus = nullptr; // in the status line: how long, how large
+	NoticeBar *m_notice = nullptr;
 	VideoView *m_view = nullptr;
 	QLabel *m_status = nullptr;
 	SidePane *m_pane = nullptr; // over the right of the picture: media, stream settings, recording, actions

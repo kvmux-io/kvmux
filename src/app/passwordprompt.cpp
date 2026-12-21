@@ -12,42 +12,6 @@
 
 using namespace kvmux;
 
-bool askForPassword(QWidget *parent, const DeviceConfig &device, QString *password, bool *remember)
-{
-	QDialog dialog(parent);
-	dialog.setObjectName(QStringLiteral("passwordPrompt"));
-	dialog.setWindowTitle(QObject::tr("Password for %1").arg(device.name));
-	auto *layout = new QVBoxLayout(&dialog);
-	layout->setContentsMargins(20, 18, 20, 16);
-	layout->setSpacing(10);
-	auto *text = new QLabel(device.user.isEmpty()
-		? QObject::tr("No password is saved for %1. Enter it to connect.").arg(device.name)
-		: QObject::tr("No password is saved for %1. Enter the password of %2 to connect.").arg(device.name, device.user), &dialog);
-	text->setWordWrap(true);
-	text->setMinimumWidth(340);
-	layout->addWidget(text);
-	auto *edit = new QLineEdit(&dialog);
-	edit->setObjectName(QStringLiteral("promptPassword"));
-	edit->setAccessibleName(QObject::tr("Password"));
-	edit->setEchoMode(QLineEdit::Password);
-	layout->addWidget(edit);
-	auto *keep = new QCheckBox(QObject::tr("Remember it"), &dialog);
-	keep->setObjectName(QStringLiteral("promptRemember"));
-	keep->setChecked(true);
-	layout->addWidget(keep);
-	auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
-	buttons->button(QDialogButtonBox::Ok)->setText(QObject::tr("Connect"));
-	layout->addWidget(buttons);
-	QObject::connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
-	QObject::connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
-	edit->setFocus();
-	if (dialog.exec() != QDialog::Accepted)
-		return false;
-	*password = edit->text();
-	*remember = keep->isChecked() && !edit->text().isEmpty();
-	return true;
-}
-
 FailurePanel::FailurePanel(QWidget *parent) : QFrame(parent)
 {
 	setObjectName(QStringLiteral("failurePanel"));

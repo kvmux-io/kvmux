@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "sessionwindow.h"
+#include "noticebar.h"
 
 #include "audioplayer.h"
 
@@ -52,6 +53,7 @@ SessionWindow::SessionWindow(Session *session, QWidget *parent)
 
 	m_view = new VideoView(device, this);
 	setCentralWidget(m_view);
+	m_notice = new NoticeBar(m_view, true); // over the top of the picture
 	m_view->setFocus();
 	connect(m_view, &VideoView::fullScreenToggleRequested, this, &SessionWindow::toggleFullScreen);
 	connect(m_view, &VideoView::pasteRequested, this, &SessionWindow::pasteClipboard);
@@ -101,7 +103,7 @@ SessionWindow::SessionWindow(Session *session, QWidget *parent)
 		if (error.isEmpty())
 			statusBar()->showMessage(tr("Recording saved: %1").arg(QDir::toNativeSeparators(file)), 10000);
 		else
-			QMessageBox::warning(this, tr("Recording"), tr("The recording ended: %1").arg(error));
+			NoticeBar::warn(this, tr("The recording ended: %1").arg(error));
 	});
 	connect(m_view, &VideoView::devicePointerMoved, recorder, &Recorder::setPointerPosition);
 	m_pane = new SidePane(m_view);
@@ -617,7 +619,7 @@ void SessionWindow::toggleRecording()
 	settings.setValue(QStringLiteral("record/kind"), QFileInfo(path).suffix().toLower());
 	QString error;
 	if (!recorder->start({path, quality, settings.value(QStringLiteral("record/sound"), true).toBool()}, &error)) {
-		QMessageBox::warning(this, tr("Recording"), error);
+		NoticeBar::warn(this, error);
 		return;
 	}
 	updateRecording();
@@ -694,15 +696,18 @@ void SessionWindow::askAboutCertificate(const QByteArray &sha256, const QString 
 	const bool changed = !m_device->config().tlsFingerprint.isEmpty();
 	m_askingAboutCertificate = true;
 	m_failure->hide();
-	const bool trusted = askToTrustCertificate(this, m_device->config().name, changed, details);
-	m_askingAboutCertificate = false;
-	if (!trusted) {
-		updateFailure();
-		return;
-	}
-	m_device->trustCertificate(sha256);
-	emit configChanged(m_device->config());
-	m_device->open();
+	m_notice->ask(certificateQuestion(m_device->config().name, changed, details), {
+		{tr("Cancel"), {}, [this] {
+			m_askingAboutCertificate = false;
+			updateFailure();
+		}, true},
+		{tr("Trust This Certificate"), QStringLiteral("primary"), [this, sha256] {
+			m_askingAboutCertificate = false;
+			m_device->trustCertificate(sha256);
+			emit configChanged(m_device->config());
+			m_device->open();
+		}},
+	}, true);
 }
 
 void SessionWindow::reconnect()

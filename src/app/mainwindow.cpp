@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "mainwindow.h"
+#include "noticebar.h"
 
 #include "aboutpage.h"
 #include "brand.h"
@@ -30,8 +31,6 @@
 #include <QMenuBar>
 #include <QSettings>
 #include <QListWidget>
-#include <QInputDialog>
-#include <QMessageBox>
 #include <QStatusBar>
 #include <QStyleHints>
 #include <QSystemTrayIcon>
@@ -131,29 +130,6 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent)
 	m_list->viewport()->installEventFilter(this); // the menu button of a row
 	layout->addWidget(m_list, 1);
 
-	// The question before a device is removed: a bar under the list, not a window of its own.
-	m_confirm = new QFrame(page);
-	m_confirm->setObjectName(QStringLiteral("confirmBar"));
-	auto *confirm = new QHBoxLayout(m_confirm);
-	confirm->setContentsMargins(14, 10, 10, 10);
-	m_confirmText = new QLabel(m_confirm);
-	m_confirmText->setObjectName(QStringLiteral("confirmText"));
-	auto *confirmYes = new QPushButton(tr("Remove"), m_confirm);
-	confirmYes->setObjectName(QStringLiteral("confirmRemove"));
-	confirmYes->setProperty("role", QStringLiteral("danger"));
-	auto *confirmNo = new QPushButton(tr("Cancel"), m_confirm);
-	confirmNo->setObjectName(QStringLiteral("confirmCancel"));
-	confirm->addWidget(m_confirmText, 1);
-	confirm->addWidget(confirmNo);
-	confirm->addWidget(confirmYes);
-	m_confirm->hide();
-	layout->addWidget(m_confirm);
-	connect(confirmYes, &QPushButton::clicked, this, &MainWindow::removeConfirmed);
-	connect(confirmNo, &QPushButton::clicked, this, &MainWindow::cancelRemove);
-	connect(m_list, &QListWidget::currentRowChanged, this, &MainWindow::cancelRemove);
-	auto *escape = new QShortcut(QKeySequence(Qt::Key_Escape), m_confirm, nullptr, nullptr, Qt::WindowShortcut); // only while the bar shows
-	connect(escape, &QShortcut::activated, this, &MainWindow::cancelRemove);
-
 	m_list->setGrid(m_view->isChecked());
 	connect(m_search, &QLineEdit::textChanged, this, &MainWindow::refresh);
 	connect(m_sort, &QComboBox::currentIndexChanged, this, [this] {
@@ -175,7 +151,23 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent)
 	});
 	m_pages = new QStackedWidget(this);
 	m_pages->addWidget(page);
-	setCentralWidget(m_pages);
+	// Questions and warnings show in a bar above the pages, not in windows of their own.
+	auto *central = new QWidget(this);
+	auto *centralLayout = new QVBoxLayout(central);
+	centralLayout->setContentsMargins(0, 0, 0, 0);
+	centralLayout->setSpacing(0);
+	auto *noticeHolder = new QWidget(central); // the bar's margins, which go when it goes
+	auto *noticeRow = new QHBoxLayout(noticeHolder);
+	noticeRow->setContentsMargins(20, 12, 20, 0);
+	m_notice = new NoticeBar(noticeHolder);
+	noticeRow->addWidget(m_notice);
+	noticeHolder->hide();
+	m_notice->setHolder(noticeHolder);
+	centralLayout->addWidget(noticeHolder);
+	centralLayout->addWidget(m_pages, 1);
+	setCentralWidget(central);
+	connect(m_pages, &QStackedWidget::currentChanged, m_notice, &NoticeBar::dismiss);
+	connect(m_list, &QListWidget::currentRowChanged, m_notice, &NoticeBar::dismiss);
 	auto *remove = new QShortcut(QKeySequence::Delete, m_list);
 	remove->setContext(Qt::WidgetShortcut);
 	connect(remove, &QShortcut::activated, this, &MainWindow::removeDevice);
@@ -386,7 +378,7 @@ void MainWindow::openDevicePage(const DeviceConfig &config)
 	connect(page, &DevicePage::saved, this, [this](const DeviceConfig &changed, const QString &password) {
 		const QString id = m_store.save(changed);
 		if (id.isEmpty()) {
-			QMessageBox::warning(this, windowTitle(), tr("Cannot write %1.").arg(m_store.path()));
+			NoticeBar::warn(this, tr("Cannot write %1.").arg(m_store.path()));
 			return;
 		}
 		if (!password.isEmpty())
@@ -527,7 +519,7 @@ void MainWindow::storePassword(const QString &deviceId, const QString &deviceNam
 #if defined(Q_OS_LINUX)
 		message += QLatin1String("\n\n") + tr("kvmux keeps passwords in the desktop's keyring (GNOME Keyring, KWallet or another secret service), and never in its own files. Without one it cannot keep the password.");
 #endif
-		QMessageBox::warning(this, windowTitle(), message);
+		NoticeBar::warn(this, message);
 	});
 }
 
@@ -536,25 +528,16 @@ void MainWindow::removeDevice()
 	const auto config = m_store.device(selectedId());
 	if (!config)
 		return;
-	m_confirmId = config->id;
-	m_confirmText->setText(tr("Remove %1 from the list?").arg(config->name));
-	m_confirm->show();
-	m_confirm->findChild<QPushButton *>(QStringLiteral("confirmCancel"))->setFocus();
+	const QString id = config->id;
+	m_notice->ask(tr("Remove %1 from the list?").arg(config->name), {
+		{tr("Cancel"), {}, {}, true},
+		{tr("Remove"), QStringLiteral("danger"), [this, id] { removeConfirmed(id); }},
+	});
 }
 
-void MainWindow::cancelRemove()
+void MainWindow::removeConfirmed(const QString &id)
 {
-	if (!m_confirm->isVisible())
-		return;
-	m_confirmId.clear();
-	m_confirm->hide();
-	m_list->setFocus();
-}
-
-void MainWindow::removeConfirmed()
-{
-	const auto config = m_store.device(m_confirmId);
-	cancelRemove();
+	const auto config = m_store.device(id);
 	if (!config)
 		return;
 	const QStringList open = m_windows.keys(); // the device's own window, and those on its ports
@@ -587,7 +570,7 @@ void MainWindow::connectDevice()
 			noteConnected(SessionManager::deviceIdOf(session->id()));
 			showSession(session);
 		} else {
-			QMessageBox::warning(this, windowTitle(), error);
+			NoticeBar::warn(this, error);
 		}
 	};
 	// The saved password first: a device without one is asked for it here, before anything
@@ -599,20 +582,31 @@ void MainWindow::connectDevice()
 		if (!error.isEmpty())
 			statusBar()->showMessage(tr("The password of %1 could not be read: %2").arg(config->name, error), 8000);
 		const DriverRegistry::Driver *driver = DriverRegistry::instance().driver(config->driver);
-		QString password = saved;
-		if (password.isEmpty() && !(driver && driver->passwordOptional)) {
-			bool remember = false;
-			if (!askForPassword(this, *config, &password, &remember))
+		const bool needsPort = driver && !driver->portField.isEmpty() && config->extra.value(driver->portField).toString().trimmed().isEmpty();
+		const auto go = [this, show, id, needsPort](const QString &password) {
+			const auto config = m_store.device(id);
+			if (!config)
 				return;
-			if (remember)
-				storePassword(id, config->name, password);
-		}
-		if (!driver || driver->portField.isEmpty() || !config->extra.value(driver->portField).toString().trimmed().isEmpty()) {
-			m_manager.open(id, {}, {}, show, password);
+			if (!needsPort) {
+				m_manager.open(id, {}, {}, show, password);
+				return;
+			}
+			// Several machines behind it and none named: a page asks which. Each gets a window of its own.
+			openPortPage(*config, password);
+		};
+		if (!saved.isEmpty() || (driver && driver->passwordOptional)) {
+			go(saved);
 			return;
 		}
-		// Several machines behind it and none named: a page asks which. Each gets a window of its own.
-		openPortPage(*config, password);
+		const QString name = config->name;
+		m_notice->askInput(config->user.isEmpty()
+				? tr("No password is saved for %1. Enter it to connect.").arg(name)
+				: tr("No password is saved for %1. Enter the password of %2 to connect.").arg(name, config->user),
+			true, {}, tr("Remember it"), tr("Connect"), [this, go, id, name](const QString &typed, bool remember) {
+				if (remember && !typed.isEmpty())
+					storePassword(id, name, typed);
+				go(typed);
+			});
 	});
 }
 
@@ -639,7 +633,7 @@ void MainWindow::openPortPage(const DeviceConfig &config, const QString &passwor
 				noteConnected(id);
 				showSession(session);
 			} else {
-				QMessageBox::warning(this, windowTitle(), error);
+				NoticeBar::warn(this, error);
 			}
 		}, password);
 	});
@@ -778,13 +772,16 @@ void MainWindow::buildToolsMenu()
 	install->setObjectName(QStringLiteral("installCli"));
 	install->setMenuRole(QAction::NoRole);
 	connect(install, &QAction::triggered, this, [this] {
-		if (QMessageBox::question(this, tr("Install Command Line Tool"), CliTool::plan(), QMessageBox::Ok | QMessageBox::Cancel, QMessageBox::Ok) != QMessageBox::Ok)
-			return;
-		CliTool::install(this, [this](bool ok, const QString &message) {
-			if (ok)
-				QMessageBox::information(this, tr("Install Command Line Tool"), message);
-			else
-				QMessageBox::warning(this, tr("Install Command Line Tool"), message);
+		m_notice->ask(CliTool::plan(), {
+			{tr("Cancel"), {}, {}, true},
+			{tr("Install"), QStringLiteral("primary"), [this] {
+				CliTool::install(this, [this](bool ok, const QString &message) {
+					if (ok)
+						NoticeBar::tell(this, message);
+					else
+						NoticeBar::warn(this, message);
+				});
+			}},
 		});
 	});
 }
@@ -842,17 +839,22 @@ void MainWindow::buildAgentsMenu()
 	connect(port, &QAction::triggered, this, [this] {
 		QSettings settings;
 		const int now = settings.value(QStringLiteral("mcp/port"), McpHttpServer::kDefaultPort).toInt();
-		bool ok = false;
-		const int wanted = QInputDialog::getInt(this, tr("MCP Server Port"),
-			tr("The port agents connect to on this computer (usually %1).\nClients set up with a fixed address need the new one.")
-				.arg(McpHttpServer::kDefaultPort), now, 1024, 65535, 1, &ok);
-		if (!ok || wanted == now)
-			return;
-		settings.setValue(QStringLiteral("mcp/port"), wanted);
-		if (m_http.isListening()) { // again, on the new port
-			m_http.close();
-			applyAgentSettings();
-		}
+		m_notice->askInput(tr("The port agents connect to on this computer (usually %1). Clients set up with a fixed address need the new one.")
+				.arg(McpHttpServer::kDefaultPort), false, QString::number(now), {}, tr("Set"), [this, now](const QString &typed, bool) {
+			bool ok = false;
+			const int wanted = typed.trimmed().toInt(&ok);
+			if (!ok || wanted < 1024 || wanted > 65535) {
+				NoticeBar::warn(this, tr("A port is a number from 1024 to 65535."));
+				return;
+			}
+			if (wanted == now)
+				return;
+			QSettings().setValue(QStringLiteral("mcp/port"), wanted);
+			if (m_http.isListening()) { // again, on the new port
+				m_http.close();
+				applyAgentSettings();
+			}
+		});
 	});
 	connect(m_showAgents, &QAction::toggled, this, [this](bool on) {
 		QSettings().setValue(QStringLiteral("mcp/view"), on);
@@ -873,7 +875,7 @@ void MainWindow::applyAgentSettings()
 		QString error;
 		const quint16 port = quint16(QSettings().value(QStringLiteral("mcp/port"), McpHttpServer::kDefaultPort).toUInt());
 		if (!m_http.listen(port, &error)) {
-			QMessageBox::warning(this, windowTitle(), tr("The MCP server cannot listen on port %1: %2").arg(port).arg(error));
+			NoticeBar::warn(this, tr("The MCP server cannot listen on port %1: %2").arg(port).arg(error));
 			m_allowAgents->setChecked(false); // comes back here, to the branch below
 			return;
 		}

@@ -2,6 +2,7 @@
 #include "core/drivers/vnc/vncdevice.h"
 
 #include <QLoggingCategory>
+#include <QSettings>
 #include <QSslSocket>
 
 Q_LOGGING_CATEGORY(lcVnc, "kvmux.vnc")
@@ -10,11 +11,15 @@ namespace kvmux {
 
 VncDevice::VncDevice(const DeviceConfig &config, QObject *parent) : Device(config, parent)
 {
+	m_rfb.setSettleTime(QSettings().value(QStringLiteral("vnc/settle"), 25).toInt());
 	connect(&m_rfb, &RfbClient::sendBytes, this, [this](const QByteArray &bytes) {
 		if (m_socket)
 			m_socket->write(bytes);
 	});
-	connect(&m_rfb, &RfbClient::ready, this, [this] { setState(State::Connected); });
+	connect(&m_rfb, &RfbClient::ready, this, [this] {
+		setState(State::Connected);
+		emit streamSettingsChanged(); // they are known from the start; this tells those who wait for them
+	});
 	connect(&m_rfb, &RfbClient::frame, this, [this](const QImage &image) {
 		if (m_videoWanted)
 			emit videoFrame(VideoFrame(image));
@@ -44,7 +49,29 @@ VncDevice::~VncDevice()
 
 Capabilities VncDevice::capabilities() const
 {
-	return Capability::Video | Capability::Keyboard | Capability::MouseAbsolute | Capability::PasteText;
+	return Capability::Video | Capability::Keyboard | Capability::MouseAbsolute | Capability::PasteText | Capability::StreamSettings;
+}
+
+QList<StreamSetting> VncDevice::streamSettings() const
+{
+	StreamSetting settle;
+	settle.id = QStringLiteral("settle");
+	settle.name = tr("Wait for whole pictures");
+	settle.unit = tr("ms");
+	settle.hint = tr("Some servers, a Mac among them, send a fast-moving window in pieces. kvmux shows the picture when the server has been quiet for this long, so that it is whole. More: less tearing, and fewer pictures a second while things move fast. 0: every piece is shown at once.");
+	settle.value = m_rfb.settleTime();
+	settle.minimum = 0;
+	settle.maximum = 200;
+	return {settle};
+}
+
+void VncDevice::setStreamSetting(const QString &id, int value)
+{
+	if (id != QLatin1String("settle"))
+		return;
+	m_rfb.setSettleTime(value);
+	QSettings().setValue(QStringLiteral("vnc/settle"), m_rfb.settleTime());
+	emit streamSettingsChanged();
 }
 
 void VncDevice::fail(const QString &message)

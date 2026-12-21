@@ -20,6 +20,7 @@ namespace kvmux {
 ProxmoxDevice::ProxmoxDevice(const DeviceConfig &config, QObject *parent)
 	: Device(config, parent), m_network(new QNetworkAccessManager(this))
 {
+	m_rfb.setSettleTime(0); // QEMU sends a change whole
 	connect(&m_rfb, &RfbClient::sendBytes, this, [this](const QByteArray &bytes) {
 		if (m_socket)
 			m_socket->sendBinaryMessage(bytes);

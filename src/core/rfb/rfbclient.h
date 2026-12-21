@@ -41,6 +41,10 @@ public:
 	// The transport's answer to startTls(): what follows is encrypted.
 	void tlsStarted();
 	void receive(const QByteArray &bytes);
+	// How long the server must be quiet after a large update before the picture is shown, so
+	// that a change sent in pieces shows whole. 0: every update is shown at once.
+	void setSettleTime(int milliseconds);
+	int settleTime() const { return m_settle; }
 
 	QSize size() const { return m_image.size(); }
 	bool isReady() const { return m_state == State::Message || m_state == State::RectHeader || m_state == State::RectData; }
@@ -140,6 +144,8 @@ private:
 	QTimer m_typeTimer;
 	QTimer m_frameTimer;
 	qint64 m_heldArea = 0;
+	QElapsedTimer m_heldClock;
+	int m_settle = 25;
 };
 
 } // namespace kvmux

@@ -11,10 +11,6 @@ class QLineEdit;
 class QPushButton;
 class QWidget;
 
-// Asks for a device's password before it connects, when none is saved. False: the person
-// cancelled. remember: they want it kept in the system's password store.
-bool askForPassword(QWidget *parent, const kvmux::DeviceConfig &device, QString *password, bool *remember);
-
 // Over the picture of a session that failed: what went wrong, and a way to try again. After a
 // refused login it also takes another password.
 class FailurePanel : public QFrame {
