@@ -26,11 +26,14 @@ enum : qint32 {
 	EncodingRaw = 0,
 	EncodingCopyRect = 1,
 	EncodingHextile = 5,
+	EncodingTight = 7,
 	EncodingZrle = 16,
 	EncodingCursor = -239,
 	EncodingDesktopSize = -223,
 	EncodingLastRect = -224,
 	EncodingQemuExtendedKey = -258,
+	EncodingFence = -312,
+	EncodingContinuousUpdates = -313,
 };
 
 // A framebuffer larger than this is a broken or hostile server, not a screen.
@@ -122,6 +125,9 @@ void RfbClient::start(const QString &password, const QString &user, bool allowTl
 	m_shiftsDown = 0;
 	stopTyping();
 	m_inflater.reset();
+	for (auto &stream : m_tight)
+		stream.reset();
+	m_continuous = false;
 	m_state = State::Version;
 }
 
@@ -439,8 +445,10 @@ bool RfbClient::step()
 		format.append(char(16)).append(char(8)).append(char(0)).append(3, '\0'); // shifts: red, green, blue
 		write(format);
 
-		const qint32 encodings[] = {EncodingZrle, EncodingHextile, EncodingCopyRect, EncodingRaw, EncodingDesktopSize,
-									EncodingLastRect, EncodingCursor, EncodingQemuExtendedKey};
+		// In the order of preference. No JPEG quality is named, so Tight stays exact: a console's
+		// small text must not smear.
+		const qint32 encodings[] = {EncodingTight, EncodingZrle, EncodingHextile, EncodingCopyRect, EncodingRaw, EncodingDesktopSize,
+									EncodingLastRect, EncodingCursor, EncodingQemuExtendedKey, EncodingFence, EncodingContinuousUpdates};
 		QByteArray set;
 		set.append(char(2)).append(char(0));
 		put16(set, quint16(std::size(encodings)));
@@ -489,6 +497,27 @@ bool RfbClient::step()
 			m_position += 8;
 			m_state = State::Skip;
 			return true;
+		case 150: // EndOfContinuousUpdates: also how a server says that it knows them
+			++m_position;
+			if (!m_continuous)
+				enableContinuousUpdates();
+			return true;
+		case 248: { // ServerFence: a mark in the stream, sent back so the server can time the way
+			if (available() < 9)
+				return false;
+			const quint32 flags = be32(at(4));
+			const int length = *at(8);
+			if (length > 64) {
+				fail(tr("The server sent a broken message"));
+				return false;
+			}
+			if (available() < 9 + length)
+				return false;
+			const QByteArray payload(reinterpret_cast<const char *>(at(9)), length);
+			m_position += 9 + length;
+			answerFence(flags, payload);
+			return true;
+		}
 		default:
 			fail(tr("The server sent a message kvmux does not know (%1)").arg(*at()));
 			return false;
@@ -559,12 +588,13 @@ bool RfbClient::step()
 		case EncodingRaw:
 		case EncodingCopyRect:
 		case EncodingHextile:
+		case EncodingTight:
 		case EncodingZrle:
 			if (m_x + m_w > m_image.width() || m_y + m_h > m_image.height()) {
 				fail(tr("The server sent a rectangle outside the screen"));
 				return false;
 			}
-			if ((m_w == 0 || m_h == 0) && m_encoding != EncodingZrle) { // ZRLE has a length to read
+			if ((m_w == 0 || m_h == 0) && m_encoding != EncodingZrle && m_encoding != EncodingTight) { // those two have bytes to read
 				rectDone();
 				return true;
 			}
@@ -633,6 +663,8 @@ bool RfbClient::readRect()
 	}
 	if (m_encoding == EncodingZrle)
 		return readZrle();
+	if (m_encoding == EncodingTight)
+		return readTight();
 	return readHextile();
 }
 
@@ -679,6 +711,198 @@ bool RfbClient::readZrle()
 	}
 	rectDone();
 	return true;
+}
+
+// Tight: a rectangle is one colour, a JPEG picture, or pixels compressed with zlib in one of
+// four streams, after one of three filters: none, a palette, or the difference to what the
+// pixels beside and above predict. A pixel is three bytes here, red first.
+bool RfbClient::readTight()
+{
+	qsizetype offset = 0;
+	const auto have = [this, &offset](qsizetype more) { return available() >= offset + more; };
+	// A length in one to three bytes: seven bits, seven bits, eight bits, lowest first.
+	const auto compact = [this, &offset, &have](quint32 *length) {
+		*length = 0;
+		for (int i = 0; i < 3; ++i) {
+			if (!have(1))
+				return false;
+			const uchar byte = *at(offset++);
+			*length |= quint32(i < 2 ? byte & 0x7f : byte) << (7 * i);
+			if (i == 2 || !(byte & 0x80))
+				break;
+		}
+		return true;
+	};
+	const auto broken = [this] {
+		fail(tr("The server sent a broken picture"));
+		return false;
+	};
+	const auto resetStreams = [this](uchar control) {
+		for (int i = 0; i < 4; ++i)
+			if ((control & (1 << i)) && m_tight[i])
+				inflateReset(&m_tight[i]->stream);
+	};
+	const auto rgb = [](const uchar *from) { return quint32(from[0]) << 16 | quint32(from[1]) << 8 | quint32(from[2]); };
+
+	if (!have(1))
+		return false;
+	const uchar control = *at(offset++);
+	const int kind = control >> 4;
+
+	if (kind == 8) { // one colour
+		if (!have(3))
+			return false;
+		const quint32 colour = rgb(at(offset));
+		offset += 3;
+		resetStreams(control);
+		for (int row = 0; row < m_h; ++row) {
+			quint32 *line = reinterpret_cast<quint32 *>(m_image.scanLine(m_y + row)) + m_x;
+			std::fill(line, line + m_w, colour);
+		}
+		m_position += offset;
+		rectDone();
+		return true;
+	}
+
+	if (kind == 9) { // a JPEG picture
+		quint32 length = 0;
+		if (!compact(&length) || !have(length))
+			return false;
+		resetStreams(control);
+		const QImage picture = QImage::fromData(QByteArrayView(reinterpret_cast<const char *>(at(offset)), qsizetype(length)), "JPG")
+			.convertToFormat(QImage::Format_RGB32);
+		if (picture.width() != m_w || picture.height() != m_h)
+			return broken();
+		for (int row = 0; row < m_h; ++row)
+			memcpy(m_image.scanLine(m_y + row) + qsizetype(m_x) * 4, picture.constScanLine(row), size_t(m_w) * 4);
+		m_position += offset + length;
+		rectDone();
+		return true;
+	}
+	if (kind > 9)
+		return broken();
+
+	// Compressed pixels.
+	const int streamId = kind & 3;
+	int filter = 0;
+	quint32 palette[256];
+	int colours = 0;
+	if (kind & 4) {
+		if (!have(1))
+			return false;
+		filter = *at(offset++);
+		if (filter > 2)
+			return broken();
+		if (filter == 1) {
+			if (!have(1))
+				return false;
+			colours = *at(offset++) + 1;
+			if (!have(qsizetype(colours) * 3))
+				return false;
+			for (int i = 0; i < colours; ++i, offset += 3)
+				palette[i] = rgb(at(offset));
+		}
+	}
+	const qsizetype rowBytes = filter == 1 ? (colours == 2 ? (m_w + 7) / 8 : m_w) : qsizetype(m_w) * 3;
+	const qsizetype size = rowBytes * m_h;
+	QByteArray data;
+	if (size < 12) { // too little to be worth compressing
+		if (!have(size))
+			return false;
+		data = QByteArray(reinterpret_cast<const char *>(at(offset)), size);
+		offset += size;
+		resetStreams(control);
+	} else {
+		quint32 length = 0;
+		if (!compact(&length) || !have(length))
+			return false;
+		resetStreams(control);
+		if (!m_tight[streamId])
+			m_tight[streamId] = std::make_unique<Inflater>();
+		z_stream &stream = m_tight[streamId]->stream;
+		data.resize(size);
+		stream.next_in = const_cast<Bytef *>(at(offset));
+		stream.avail_in = length;
+		stream.next_out = reinterpret_cast<Bytef *>(data.data());
+		stream.avail_out = uInt(size);
+		const int result = inflate(&stream, Z_SYNC_FLUSH);
+		if ((result != Z_OK && result != Z_STREAM_END) || stream.avail_out != 0 || stream.avail_in != 0)
+			return broken();
+		offset += length;
+	}
+
+	const uchar *bytes = reinterpret_cast<const uchar *>(data.constData());
+	if (filter == 1) {
+		for (int row = 0; row < m_h; ++row) {
+			quint32 *line = reinterpret_cast<quint32 *>(m_image.scanLine(m_y + row)) + m_x;
+			const uchar *from = bytes + row * rowBytes;
+			for (int x = 0; x < m_w; ++x) {
+				const int index = colours == 2 ? (from[x / 8] >> (7 - x % 8)) & 1 : from[x];
+				if (index >= colours)
+					return broken();
+				line[x] = palette[index];
+			}
+		}
+	} else if (filter == 2) {
+		// Each value is the difference to left + above - above left, kept within a byte's range.
+		QByteArray above(qsizetype(m_w) * 3, '\0'), current(qsizetype(m_w) * 3, '\0');
+		for (int row = 0; row < m_h; ++row) {
+			quint32 *line = reinterpret_cast<quint32 *>(m_image.scanLine(m_y + row)) + m_x;
+			const uchar *from = bytes + row * rowBytes;
+			uchar *now = reinterpret_cast<uchar *>(current.data());
+			const uchar *up = reinterpret_cast<const uchar *>(above.constData());
+			for (int x = 0; x < m_w; ++x) {
+				for (int c = 0; c < 3; ++c) {
+					const int left = x ? now[(x - 1) * 3 + c] : 0;
+					const int upLeft = x ? up[(x - 1) * 3 + c] : 0;
+					const int predicted = qBound(0, left + up[x * 3 + c] - upLeft, 255);
+					now[x * 3 + c] = uchar(from[x * 3 + c] + predicted);
+				}
+				line[x] = rgb(now + x * 3);
+			}
+			above.swap(current);
+		}
+	} else {
+		for (int row = 0; row < m_h; ++row) {
+			quint32 *line = reinterpret_cast<quint32 *>(m_image.scanLine(m_y + row)) + m_x;
+			const uchar *from = bytes + row * rowBytes;
+			for (int x = 0; x < m_w; ++x)
+				line[x] = rgb(from + x * 3);
+		}
+	}
+	m_position += offset;
+	rectDone();
+	return true;
+}
+
+// A fence comes back as it came, without the request mark and without flags kvmux does not
+// know: the server learns from it how long its data takes to arrive and be read.
+void RfbClient::answerFence(quint32 flags, const QByteArray &payload)
+{
+	constexpr quint32 kRequest = 0x80000000u, kKnown = 0x7; // block before, block after, sync next
+	if (!(flags & kRequest))
+		return; // an answer to a fence of ours: kvmux sends none
+	QByteArray fence;
+	fence.append('\xf8').append(3, '\0');
+	put32(fence, flags & kKnown);
+	fence.append(char(payload.size())).append(payload);
+	write(fence);
+}
+
+// From here on the server sends updates as the screen changes, at the pace it finds the
+// connection can take, and no request is needed for them.
+void RfbClient::enableContinuousUpdates()
+{
+	QByteArray enable;
+	enable.append('\x96').append(char(1));
+	put16(enable, 0);
+	put16(enable, 0);
+	put16(enable, quint16(m_image.width()));
+	put16(enable, quint16(m_image.height()));
+	write(enable);
+	if (!m_continuous)
+		qCDebug(lcRfb) << "the server sends updates unasked from here on";
+	m_continuous = true;
 }
 
 // False: the data ends too early, or says something impossible.
@@ -910,6 +1134,11 @@ void RfbClient::showUpdate(qint64 area)
 
 void RfbClient::requestUpdate(bool incremental)
 {
+	if (m_continuous) {
+		if (incremental)
+			return; // they come unasked
+		enableContinuousUpdates(); // for the screen's new size
+	}
 	QByteArray request;
 	request.append(char(3)).append(char(incremental ? 1 : 0));
 	put16(request, 0);

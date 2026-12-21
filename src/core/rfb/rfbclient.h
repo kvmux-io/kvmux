@@ -89,6 +89,9 @@ private:
 	bool readRect();
 	bool readHextile();
 	bool readZrle();
+	bool readTight();
+	void answerFence(quint32 flags, const QByteArray &payload);
+	void enableContinuousUpdates();
 	bool drawZrle(const QByteArray &data);
 	void rectDone();
 	void updateDone();
@@ -130,6 +133,8 @@ private:
 	quint32 m_background = 0, m_foreground = 0;
 	struct Inflater;
 	std::unique_ptr<Inflater> m_inflater; // ZRLE: one compressed stream for the whole connection
+	std::unique_ptr<Inflater> m_tight[4]; // Tight: four of them, named by each rectangle
+	bool m_continuous = false;     // the server sends updates unasked (continuous updates)
 
 	int m_pointerX = 0, m_pointerY = 0;
 	quint8 m_buttons = 0;
