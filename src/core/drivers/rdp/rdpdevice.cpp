@@ -294,8 +294,10 @@ struct RdpLink : std::enable_shared_from_this<RdpLink> {
 
 	// The thread's own.
 	bool certificateRefused = false;
-	bool painted = false; // the server drew something: before that, the buffer is empty
-	bool dirty = false;
+	// FreeRDP runs its dynamic channels (the graphics, the display's size, the sound) on a
+	// thread of its own, so what their callbacks touch is shared with this link's thread.
+	std::atomic<bool> painted{false}; // the server drew something: before that, the buffer is empty
+	std::atomic<bool> dirty{false};
 	QElapsedTimer sinceFrame;
 	quint16 mouseX = 0, mouseY = 0;
 	bool sound = true;                                     // from the device's settings: the sound comes here
@@ -320,7 +322,7 @@ struct RdpLink : std::enable_shared_from_this<RdpLink> {
 	UINT32 fetchStream = 0;
 	int fetchCount = 0; // makes each copy's folder
 	CliprdrClientContext *clipboard = nullptr;             // once the server is ready for it
-	DispClientContext *display = nullptr;                  // once the server said it takes new sizes
+	std::atomic<DispClientContext *> display{nullptr};     // once the server said it takes new sizes
 	int sentScale = 100;
 	QSize configuredSize;                                  // the device's own setting
 	void sendScreenSize();
@@ -864,11 +866,15 @@ void RdpLink::sendScreenSize()
 		size = screenSize.isEmpty() ? configuredSize : screenSize;
 		scale = screenScale;
 	}
+	DispClientContext *display = this->display.load();
 	if (!display || !live || !live->gdi || size.isEmpty())
 		return;
 	// What the protocol allows: 200 to 8192, an even width, and a scale of 100 to 500.
 	const int width = qBound(200, size.width(), 8192) & ~1, height = qBound(200, size.height(), 8192);
-	if (width == live->gdi->width && height == live->gdi->height && scale == sentScale)
+	rdp_update_lock(live->update); // the graphics channel's thread resizes the buffer
+	const bool same = width == live->gdi->width && height == live->gdi->height && scale == sentScale;
+	rdp_update_unlock(live->update);
+	if (same)
 		return;
 	DISPLAY_CONTROL_MONITOR_LAYOUT layout = {};
 	layout.Flags = DISPLAY_CONTROL_MONITOR_PRIMARY;
@@ -1105,12 +1111,20 @@ void RdpLink::applyInputs(rdpContext *context)
 
 void RdpLink::sendFrame(rdpContext *context)
 {
-	const rdpGdi *gdi = context->gdi;
-	if (!gdi || !gdi->primary_buffer || framePending.load())
+	if (framePending.load())
 		return;
-	// A copy: FreeRDP goes on drawing into its buffer.
-	const QImage picture = QImage(gdi->primary_buffer, gdi->width, gdi->height, qsizetype(gdi->stride), QImage::Format_RGB32).copy();
+	// A copy: FreeRDP goes on drawing into its buffer. It draws, and on a new screen size
+	// frees and replaces the buffer, on the graphics channel's thread, under this lock;
+	// without it the copy can read memory that is gone.
+	rdp_update_lock(context->update);
+	const rdpGdi *gdi = context->gdi;
+	QImage picture;
+	if (gdi && gdi->primary_buffer)
+		picture = QImage(gdi->primary_buffer, gdi->width, gdi->height, qsizetype(gdi->stride), QImage::Format_RGB32).copy();
 	dirty = false;
+	rdp_update_unlock(context->update);
+	if (picture.isNull())
+		return;
 	framePending = true;
 	sinceFrame.restart();
 	post([picture](RdpDevice *device) {
