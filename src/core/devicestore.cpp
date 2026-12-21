@@ -160,6 +160,28 @@ QString DeviceStore::save(DeviceConfig config)
 	return config.id;
 }
 
+bool DeviceStore::reorder(const QStringList &ids)
+{
+	QList<DeviceConfig> ordered;
+	for (const QString &id : ids) {
+		for (const DeviceConfig &config : std::as_const(m_devices)) {
+			if (config.id == id)
+				ordered.append(config);
+		}
+	}
+	for (const DeviceConfig &config : std::as_const(m_devices)) {
+		if (!ids.contains(config.id))
+			ordered.append(config);
+	}
+	if (ordered.size() != m_devices.size())
+		return false; // an id twice
+	m_devices = ordered;
+	if (!write())
+		return false;
+	emit changed();
+	return true;
+}
+
 bool DeviceStore::remove(const QString &id)
 {
 	const qsizetype removed = m_devices.removeIf([&id](const DeviceConfig &config) { return config.id == id; });

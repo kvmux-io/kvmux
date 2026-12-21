@@ -2,11 +2,13 @@
 qt_add_executable(kvmux WIN32 MACOSX_BUNDLE
 	main.cpp
 	mainwindow.h mainwindow.cpp
-	devicedialog.h devicedialog.cpp
+	editpage.h editpage.cpp
+	devicepage.h devicepage.cpp
+	passwordprompt.h passwordprompt.cpp
+	clitool.h clitool.cpp
 	portpicker.h portpicker.cpp
 	mediadialog.h mediadialog.cpp
 	streamdialog.h streamdialog.cpp
-	actionsdialog.h actionsdialog.cpp
 	certificateprompt.h certificateprompt.cpp
 	sessionwindow.h sessionwindow.cpp
 	videoview.h videoview.cpp
@@ -36,7 +38,7 @@ endif()
 # The shaders, baked ahead: see shaders/README.md.
 qt_add_resources(kvmux "shaders" PREFIX "/shaders" BASE shaders
 	FILES shaders/picture.vert.qsb shaders/picture.frag.qsb)
-qt_add_resources(kvmux "style" PREFIX "/style" BASE style FILES style/kvmux.qss style/arrow-down.png)
+qt_add_resources(kvmux "style" PREFIX "/style" BASE style FILES style/kvmux.qss style/arrow-down.png style/arrow-up.png)
 
 # kvmux's own pictures, from the branding folder. A file and its @2x twin get the same folder
 # in the resources, which is where Qt looks for the dense one.

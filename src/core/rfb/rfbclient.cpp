@@ -93,6 +93,7 @@ RfbClient::RfbClient(QObject *parent) : QObject(parent)
 void RfbClient::start(const QString &password, const QString &user, bool allowTls)
 {
 	m_password = password;
+	m_loginRefused = false;
 	m_user = user;
 	m_allowTls = allowTls;
 	m_buffer.clear();
@@ -293,6 +294,7 @@ bool RfbClient::step()
 				m_state = State::Idle;
 				emit tlsUnusable();
 			} else {
+				m_loginRefused = offered.contains(262);
 				fail(offered.contains(262) ? tr("The server wants a user name and a password")
 				                           : tr("The server's encrypted logins are of kinds kvmux does not have"));
 			}
@@ -356,6 +358,7 @@ bool RfbClient::step()
 		const quint32 result = be32(at());
 		m_position += 4;
 		if (result != 0) {
+			m_loginRefused = true;
 			fail(m_user.isEmpty() ? tr("The server refused the password") : tr("The server refused the user name or the password"));
 			return false;
 		}

@@ -15,6 +15,7 @@ class QAction;
 class QLabel;
 class QListWidget;
 class QListWidgetItem;
+class QStackedWidget;
 class QPushButton;
 class QSystemTrayIcon;
 class SessionWindow;
@@ -32,6 +33,11 @@ private:
 	QString selectedId() const;
 	void addDevice();
 	void editDevice();
+	// The page that adds or edits a device, in the place of the list.
+	void openDevicePage(const kvmux::DeviceConfig &config);
+	void closePages();
+	void saveOrder();
+	bool eventFilter(QObject *watched, QEvent *event) override;
 	void removeDevice();
 	void connectDevice();
 	// Into the system's password store, saying so while that takes long and when it fails.
@@ -40,6 +46,7 @@ private:
 	void updateActions();
 	void buildAgentsMenu();
 	void buildViewMenu();
+	void buildToolsMenu();
 	void showDeviceMenu(const QPoint &position);
 	void applyAgentSettings();
 	void buildTray();
@@ -48,7 +55,8 @@ private:
 	kvmux::DeviceStore m_store;
 	kvmux::SecretStore m_secrets;
 	QListWidget *m_list = nullptr;
-	QPushButton *m_connect = nullptr, *m_edit = nullptr, *m_remove = nullptr;
+	QPushButton *m_connect = nullptr;
+	QStackedWidget *m_pages = nullptr; // the list, and over it what edits a device
 	QLabel *m_subtitle = nullptr;
 	kvmux::SessionManager m_manager{&m_store, &m_secrets};
 	kvmux::McpServer m_mcp{&m_manager};

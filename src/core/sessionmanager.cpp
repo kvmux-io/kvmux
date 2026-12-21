@@ -12,7 +12,8 @@ SessionManager::SessionManager(DeviceStore *store, SecretStore *secrets, QObject
 {
 }
 
-void SessionManager::open(const QString &deviceId, const QString &portId, const QString &portName, Opened opened)
+void SessionManager::open(const QString &deviceId, const QString &portId, const QString &portName, Opened opened,
+	const std::optional<QString> &typedPassword)
 {
 	const QString key = portId.isEmpty() ? deviceId : deviceId + QLatin1Char('#') + portId;
 	if (Session *existing = m_sessions.value(key)) {
@@ -40,7 +41,7 @@ void SessionManager::open(const QString &deviceId, const QString &portId, const 
 	if (!first)
 		return;
 
-	m_secrets->read(deviceId, [this, key, config = *config](bool, const QString &password, const QString &error) mutable {
+	auto start = [this, key, config = *config](bool, const QString &password, const QString &error) mutable {
 		const QList<Opened> waiting = m_opening.take(key);
 		if (!error.isEmpty())
 			emit passwordProblem(config.name, error);
@@ -64,7 +65,11 @@ void SessionManager::open(const QString &deviceId, const QString &portId, const 
 			if (!session->personAttached() && !session->agentAttached())
 				close(session);
 		});
-	});
+	};
+	if (typedPassword)
+		start(true, *typedPassword, {});
+	else
+		m_secrets->read(deviceId, start);
 }
 
 QList<Session *> SessionManager::portSessions(const QString &deviceId) const

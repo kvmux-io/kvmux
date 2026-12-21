@@ -242,6 +242,7 @@ void GlkvmDevice::onLoginFinished(QNetworkReply *reply)
 		return; // closed meanwhile
 	const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
 	if (status == 400 || status == 401 || status == 403) { // 400: an empty password
+		markLoginRefused();
 		fail(tr("Wrong user name or password"));
 		return;
 	}

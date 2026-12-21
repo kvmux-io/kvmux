@@ -9,6 +9,7 @@
 #include <QObject>
 
 #include <functional>
+#include <optional>
 
 namespace kvmux {
 
@@ -34,7 +35,9 @@ public:
 	void open(const QString &deviceId, Opened opened) { open(deviceId, {}, {}, std::move(opened)); }
 	// The same for one port of a saved device. portName is for people: it goes into the
 	// session's name.
-	void open(const QString &deviceId, const QString &portId, const QString &portName, Opened opened);
+	// typedPassword: one a person just entered, used in place of the saved one.
+	void open(const QString &deviceId, const QString &portId, const QString &portName, Opened opened,
+		const std::optional<QString> &typedPassword = {});
 
 	// The saved device a session id belongs to: the id itself, or the part before the port.
 	static QString deviceIdOf(const QString &sessionId) { return sessionId.section(QLatin1Char('#'), 0, 0); }

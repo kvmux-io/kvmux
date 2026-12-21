@@ -54,6 +54,9 @@ public:
 	void stopTyping();
 	bool takesScancodes() const { return m_scancodes; }
 
+	// After failed(): the server refused the login, or wants one that was not given.
+	bool loginRefused() const { return m_loginRefused; }
+
 signals:
 	void sendBytes(const QByteArray &bytes);
 	void ready(const QSize &size, const QString &name);
@@ -86,6 +89,7 @@ private:
 	void requestUpdate(bool incremental);
 	void chooseSecurity(const QByteArray &types);
 	void fail(const QString &message);
+	bool m_loginRefused = false;
 	void write(const QByteArray &bytes) { emit sendBytes(bytes); }
 	void sendPointer();
 	void sendKeysym(quint32 keysym, bool down);

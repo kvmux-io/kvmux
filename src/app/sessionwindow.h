@@ -11,6 +11,7 @@
 
 class AudioPlayer;
 class ControlBanner;
+class FailurePanel;
 class FullScreenBar;
 class QLabel;
 class QMenu;
@@ -29,6 +30,10 @@ signals:
 	// The person changed something worth keeping (so far: trusted a certificate).
 	void configChanged(const kvmux::DeviceConfig &config);
 	void stateChanged();
+	// The person typed a password after a refused login and wants it kept.
+	void passwordToRemember(const QString &sessionId, const QString &password);
+	// A setting of the device itself (DeviceConfig::extra) was changed in this window.
+	void deviceSettingChanged(const QString &sessionId, const QString &key, const QString &value);
 
 public:
 	kvmux::Device *device() const { return m_device; }
@@ -37,6 +42,7 @@ private:
 	void buildMenus();
 	void askAboutCertificate(const QByteArray &sha256, const QString &details);
 	void updateStatus();
+	void updateFailure();
 	void toggleFullScreen();
 	void pasteClipboard();
 	void reconnect();
@@ -53,6 +59,8 @@ private:
 	QStringList m_filesFromDevice; // or the files, where they were fetched to
 	kvmux::VideoFeed *m_feed = nullptr;
 	ControlBanner *m_banner = nullptr;
+	FailurePanel *m_failure = nullptr; // over the picture while the device has failed
+	bool m_askingAboutCertificate = false; // the certificate question is open: no panel behind it
 	QAction *m_giveControl = nullptr;
 	QAction *m_relativeMouse = nullptr;
 	AudioPlayer *m_audio = nullptr; // only for a device with sound

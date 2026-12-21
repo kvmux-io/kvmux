@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "mainwindow.h"
 
-#include "actionsdialog.h"
 #include "brand.h"
+#include "clitool.h"
 
 #include "devicedelegate.h"
-#include "devicedialog.h"
+#include "devicepage.h"
+#include "passwordprompt.h"
 #include "portpicker.h"
 #include "sessionwindow.h"
 #include "theme.h"
@@ -30,6 +31,10 @@
 #include <QActionGroup>
 #include <QHBoxLayout>
 #include <QPushButton>
+#include <QDropEvent>
+#include <QMouseEvent>
+#include <QShortcut>
+#include <QStackedWidget>
 #include <QVBoxLayout>
 
 using namespace kvmux;
@@ -37,7 +42,7 @@ using namespace kvmux;
 MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent)
 {
 	setWindowTitle(QStringLiteral("kvmux"));
-	resize(640, 520);
+	resize(700, 600);
 
 	auto *page = new QWidget(this);
 	auto *layout = new QVBoxLayout(page);
@@ -67,8 +72,6 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent)
 		top->addWidget(made, 0, Qt::AlignBottom);
 		return made;
 	};
-	m_remove = button(tr("Remove"), "danger", &MainWindow::removeDevice);
-	m_edit = button(tr("Edit..."), "editDevice", &MainWindow::editDevice);
 	button(tr("Add..."), "addDevice", &MainWindow::addDevice);
 	m_connect = button(tr("Connect"), "primary", &MainWindow::connectDevice);
 	layout->addLayout(top);
@@ -80,8 +83,17 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent)
 	m_list->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
 	m_list->setContextMenuPolicy(Qt::CustomContextMenu);
 	connect(m_list, &QListWidget::customContextMenuRequested, this, &MainWindow::showDeviceMenu);
+	// Dragging a row puts the device elsewhere in the list.
+	m_list->setDragDropMode(QAbstractItemView::InternalMove);
+	m_list->setDefaultDropAction(Qt::MoveAction);
+	m_list->viewport()->installEventFilter(this); // the menu button of a row, and the end of a drag
 	layout->addWidget(m_list, 1);
-	setCentralWidget(page);
+	m_pages = new QStackedWidget(this);
+	m_pages->addWidget(page);
+	setCentralWidget(m_pages);
+	auto *remove = new QShortcut(QKeySequence::Delete, m_list);
+	remove->setContext(Qt::WidgetShortcut);
+	connect(remove, &QShortcut::activated, this, &MainWindow::removeDevice);
 	connect(Theme::instance(), &Theme::changed, m_list->viewport(), qOverload<>(&QWidget::update));
 
 	connect(m_list, &QListWidget::itemActivated, this, &MainWindow::connectDevice);
@@ -94,6 +106,7 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent)
 	statusBar()->showMessage(m_store.path());
 	buildViewMenu();
 	buildAgentsMenu();
+	buildToolsMenu();
 	buildTray();
 	refresh();
 	// The screens of the open devices, in their rows, now and then.
@@ -177,6 +190,7 @@ void MainWindow::refresh()
 			QStringLiteral("%1\n%2%3").arg(config.name, config.url.toString(), state.isEmpty() ? QString() : QStringLiteral("   -   ") + state), m_list);
 		const DriverRegistry::Driver *driver = DriverRegistry::instance().driver(config.driver);
 		item->setData(DeviceDelegate::IdRole, config.id);
+		item->setData(DeviceDelegate::TypeRole, config.driver);
 		item->setData(DeviceDelegate::NameRole, config.name);
 		item->setData(DeviceDelegate::DetailRole, QStringLiteral("%1  ·  %2").arg(config.url.toString(QUrl::RemoveScheme).mid(2), driver ? driver->title : config.driver));
 		item->setData(DeviceDelegate::StateRole, int(shown));
@@ -206,8 +220,6 @@ void MainWindow::updateActions()
 {
 	const bool any = !selectedId().isEmpty();
 	m_connect->setEnabled(any);
-	m_edit->setEnabled(any);
-	m_remove->setEnabled(any);
 }
 
 void MainWindow::updateThumbnails()
@@ -236,16 +248,99 @@ void MainWindow::addDevice()
 {
 	DeviceConfig fresh;
 	fresh.driver = QStringLiteral("glkvm");
-	DeviceDialog dialog(fresh, this);
-	if (dialog.exec() != QDialog::Accepted)
-		return;
-	const QString id = m_store.save(dialog.config());
-	if (id.isEmpty()) {
-		QMessageBox::warning(this, windowTitle(), tr("Cannot write %1.").arg(m_store.path()));
-		return;
+	openDevicePage(fresh);
+}
+
+void MainWindow::editDevice()
+{
+	if (const auto config = m_store.device(selectedId()))
+		openDevicePage(*config);
+}
+
+void MainWindow::openDevicePage(const DeviceConfig &config)
+{
+	closePages();
+	auto *page = new DevicePage(config, m_pages);
+	m_pages->addWidget(page);
+	m_pages->setCurrentWidget(page);
+	connect(page, &EditPage::closed, this, &MainWindow::closePages);
+	connect(page, &DevicePage::saved, this, [this](const DeviceConfig &changed, const QString &password) {
+		const QString id = m_store.save(changed);
+		if (id.isEmpty()) {
+			QMessageBox::warning(this, windowTitle(), tr("Cannot write %1.").arg(m_store.path()));
+			return;
+		}
+		if (!password.isEmpty())
+			storePassword(id, changed.name, password);
+		closePages();
+		for (int row = 0; row < m_list->count(); ++row) {
+			if (m_list->item(row)->data(DeviceDelegate::IdRole).toString() == id)
+				m_list->setCurrentRow(row);
+		}
+	});
+	// One action is edited on a page of its own, over this one; it comes back here.
+	connect(page, &DevicePage::actionEditRequested, this, [this, page, isNewDevice = config.id.isEmpty()](int row) {
+		const DeviceConfig draft = page->draft();
+		const bool isNew = row < 0 || row >= draft.actions.size();
+		auto *actionPage = new ActionPage(isNew ? DeviceAction() : draft.actions.at(row), isNew, isNewDevice ? tr("Add Device") : tr("Edit Device"), m_pages);
+		m_pages->addWidget(actionPage);
+		m_pages->setCurrentWidget(actionPage);
+		const auto leave = [this, page, actionPage] {
+			m_pages->setCurrentWidget(page);
+			m_pages->removeWidget(actionPage);
+			actionPage->deleteLater();
+		};
+		connect(actionPage, &EditPage::closed, this, leave);
+		connect(actionPage, &ActionPage::done, this, [page, leave, isNew, row](const DeviceAction &action) {
+			page->setAction(isNew ? -1 : row, action);
+			leave();
+		});
+	});
+}
+
+// Back to the device list, from whatever page is over it.
+void MainWindow::closePages()
+{
+	m_pages->setCurrentIndex(0);
+	while (m_pages->count() > 1) {
+		QWidget *page = m_pages->widget(m_pages->count() - 1);
+		m_pages->removeWidget(page);
+		page->deleteLater();
 	}
-	if (!dialog.password().isEmpty())
-		storePassword(id, dialog.config().name, dialog.password());
+	m_list->setFocus();
+}
+
+// After a row was dragged: the list's order becomes the saved one.
+void MainWindow::saveOrder()
+{
+	QStringList ids, saved;
+	for (int row = 0; row < m_list->count(); ++row) {
+		if (const QString id = m_list->item(row)->data(DeviceDelegate::IdRole).toString(); !id.isEmpty())
+			ids.append(id);
+	}
+	for (const DeviceConfig &config : m_store.devices())
+		saved.append(config.id);
+	if (ids != saved && !m_store.reorder(ids))
+		refresh(); // not written: show the order that is
+}
+
+bool MainWindow::eventFilter(QObject *watched, QEvent *event)
+{
+	if (watched == m_list->viewport()) {
+		if (event->type() == QEvent::Drop) {
+			QTimer::singleShot(0, this, &MainWindow::saveOrder); // once the list has moved the row
+		} else if (event->type() == QEvent::MouseButtonRelease) {
+			// The three dots at the right of a row open its menu.
+			const auto *mouse = static_cast<QMouseEvent *>(event);
+			const QListWidgetItem *item = m_list->itemAt(mouse->position().toPoint());
+			if (mouse->button() == Qt::LeftButton && item && !item->data(DeviceDelegate::IdRole).toString().isEmpty()
+				&& DeviceDelegate::menuRect(m_list->visualItemRect(item)).contains(mouse->position().toPoint())) {
+				showDeviceMenu(mouse->position().toPoint());
+				return true;
+			}
+		}
+	}
+	return QMainWindow::eventFilter(watched, event);
 }
 
 void MainWindow::storePassword(const QString &deviceId, const QString &deviceName, const QString &password)
@@ -269,22 +364,6 @@ void MainWindow::storePassword(const QString &deviceId, const QString &deviceNam
 #endif
 		QMessageBox::warning(this, windowTitle(), message);
 	});
-}
-
-void MainWindow::editDevice()
-{
-	const auto config = m_store.device(selectedId());
-	if (!config)
-		return;
-	DeviceDialog dialog(*config, this);
-	if (dialog.exec() != QDialog::Accepted)
-		return;
-	if (m_store.save(dialog.config()).isEmpty()) {
-		QMessageBox::warning(this, windowTitle(), tr("Cannot write %1.").arg(m_store.path()));
-		return;
-	}
-	if (!dialog.password().isEmpty())
-		storePassword(config->id, dialog.config().name, dialog.password());
 }
 
 void MainWindow::removeDevice()
@@ -324,16 +403,28 @@ void MainWindow::connectDevice()
 		else
 			QMessageBox::warning(this, windowTitle(), error);
 	};
-	const DriverRegistry::Driver *driver = DriverRegistry::instance().driver(config->driver);
-	if (!driver || driver->portField.isEmpty() || !config->extra.value(driver->portField).toString().trimmed().isEmpty()) {
-		m_manager.open(config->id, show);
-		return;
-	}
-	// Several machines behind it and none named: ask which. Each gets a window of its own.
-	m_secrets.read(config->id, [this, show, id = config->id](bool, const QString &password, const QString &) {
+	// The saved password first: a device without one is asked for it here, before anything
+	// is sent to it.
+	m_secrets.read(config->id, [this, show, id = config->id](bool, const QString &saved, const QString &error) {
 		auto config = m_store.device(id);
 		if (!config)
 			return;
+		if (!error.isEmpty())
+			statusBar()->showMessage(tr("The password of %1 could not be read: %2").arg(config->name, error), 8000);
+		const DriverRegistry::Driver *driver = DriverRegistry::instance().driver(config->driver);
+		QString password = saved;
+		if (password.isEmpty() && !(driver && driver->passwordOptional)) {
+			bool remember = false;
+			if (!askForPassword(this, *config, &password, &remember))
+				return;
+			if (remember)
+				storePassword(id, config->name, password);
+		}
+		if (!driver || driver->portField.isEmpty() || !config->extra.value(driver->portField).toString().trimmed().isEmpty()) {
+			m_manager.open(id, {}, {}, show, password);
+			return;
+		}
+		// Several machines behind it and none named: ask which. Each gets a window of its own.
 		DeviceConfig withPassword = *config;
 		withPassword.password = password;
 		PortPicker picker(withPassword, this);
@@ -343,7 +434,7 @@ void MainWindow::connectDevice()
 			m_store.save(*config);
 		}
 		if (chosen)
-			m_manager.open(id, picker.portId(), picker.portName(), show);
+			m_manager.open(id, picker.portId(), picker.portName(), show, password);
 	});
 }
 
@@ -366,6 +457,23 @@ void MainWindow::showSession(Session *session)
 			saved->tlsFingerprint = changed.tlsFingerprint;
 			m_store.save(*saved);
 		}
+	});
+	// A password typed after a refused login, to keep.
+	connect(window, &SessionWindow::passwordToRemember, this, [this](const QString &sessionId, const QString &password) {
+		const QString id = SessionManager::deviceIdOf(sessionId);
+		if (const auto saved = m_store.device(id))
+			storePassword(id, saved->name, password);
+	});
+	// A setting of the device that is changed in its window (the remote screen follows the window).
+	connect(window, &SessionWindow::deviceSettingChanged, this, [this](const QString &sessionId, const QString &key, const QString &value) {
+		auto saved = m_store.device(SessionManager::deviceIdOf(sessionId));
+		if (!saved)
+			return;
+		if (value.isEmpty())
+			saved->extra.remove(key);
+		else
+			saved->extra.insert(key, value);
+		m_store.save(*saved);
 	});
 	window->show();
 }
@@ -406,6 +514,24 @@ void MainWindow::buildViewMenu()
 		group->addAction(action);
 		connect(action, &QAction::triggered, this, [choice] { Theme::instance()->setChoice(choice); });
 	}
+}
+
+void MainWindow::buildToolsMenu()
+{
+	QMenu *tools = menuBar()->addMenu(tr("Tools"));
+	QAction *install = tools->addAction(tr("Install Command Line Tool..."));
+	install->setObjectName(QStringLiteral("installCli"));
+	install->setMenuRole(QAction::NoRole);
+	connect(install, &QAction::triggered, this, [this] {
+		if (QMessageBox::question(this, tr("Install Command Line Tool"), CliTool::plan(), QMessageBox::Ok | QMessageBox::Cancel, QMessageBox::Ok) != QMessageBox::Ok)
+			return;
+		CliTool::install(this, [this](bool ok, const QString &message) {
+			if (ok)
+				QMessageBox::information(this, tr("Install Command Line Tool"), message);
+			else
+				QMessageBox::warning(this, tr("Install Command Line Tool"), message);
+		});
+	});
 }
 
 void MainWindow::buildAgentsMenu()

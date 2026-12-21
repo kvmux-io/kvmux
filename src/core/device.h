@@ -33,6 +33,12 @@ public:
 	const DeviceConfig &config() const { return m_config; }
 	State state() const { return m_state; }
 	QString stateMessage() const { return m_stateMessage; }
+	// With State::Failed: the device refused the user name or the password, so trying again
+	// with the same ones is of no use. A front end asks for the password then.
+	bool loginRefused() const { return m_loginRefused; }
+	// Another password for the next open(), for this session only: typed by a person after
+	// the saved one was missing or refused.
+	void setPassword(const QString &password) { m_config.password = password; }
 
 	virtual Capabilities capabilities() const = 0;
 	virtual QList<PortInfo> ports() const;
@@ -132,6 +138,8 @@ signals:
 
 protected:
 	void setState(State state, const QString &message = {});
+	// For a driver, before the setState(State::Failed) of a refused login.
+	void markLoginRefused() { m_loginRefused = true; }
 	// The first holder of the sound came, or the last one left. For a driver that has
 	// something to open or close for it; audioWanted() tells the rest.
 	virtual void audioWantedChanged(bool wanted);
@@ -148,6 +156,7 @@ private:
 	State m_state = State::Disconnected;
 	QString m_stateMessage;
 	bool m_certificateRejected = false;
+	bool m_loginRefused = false;
 	int m_audioUsers = 0;
 };
 

@@ -85,6 +85,8 @@ bool Device::acceptTlsErrors(const QList<QSslError> &errors)
 
 void Device::setState(State state, const QString &message)
 {
+	if (state != State::Failed)
+		m_loginRefused = false;
 	if (state == m_state && message == m_stateMessage)
 		return;
 	m_state = state;

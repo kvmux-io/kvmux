@@ -90,8 +90,10 @@ bool ProxmoxDevice::replyOk(QNetworkReply *reply, const QString &what)
 	const QString reason = reply->attribute(QNetworkRequest::HttpReasonPhraseAttribute).toString();
 	if (certificateWasRejected())
 		fail(tr("The server's certificate is not trusted"));
-	else if (status == 401)
+	else if (status == 401) {
+		markLoginRefused();
 		fail(tr("Wrong user name, password or token"));
+	}
 	else if (status)
 		fail(tr("%1: %2").arg(what, reason.isEmpty() ? QString::number(status) : reason));
 	else

@@ -359,11 +359,13 @@ struct RdpLink : std::enable_shared_from_this<RdpLink> {
 		SetEvent(wake);
 	}
 
-	void fail(const QString &message)
+	void fail(const QString &message, bool loginRefused = false)
 	{
-		post([message](RdpDevice *device) {
+		post([message, loginRefused](RdpDevice *device) {
 			qCWarning(lcRdp).noquote() << device->config().name << message;
 			device->drop();
+			if (loginRefused)
+				device->markLoginRefused();
 			device->setState(Device::State::Failed, message);
 		});
 	}
@@ -1002,12 +1004,20 @@ bool RdpLink::configure(rdpSettings *settings)
 		domain = user.left(slash);
 		user = user.mid(slash + 1);
 	}
-	bool sizeOk = false;
-	int width = config.extra.value(QStringLiteral("width")).toString().toInt(&sizeOk);
-	if (!sizeOk || width < 640 || width > 8192)
+	// "size" is "<width>x<height>"; empty or "window" starts with the usual size (a window that
+	// shows the desktop asks for its own right away). "width" and "height" are the older names.
+	int width = 0, height = 0;
+	const QStringList size = config.extra.value(QStringLiteral("size")).toString().toLower().split(QLatin1Char('x'));
+	if (size.size() == 2) {
+		width = size.at(0).trimmed().toInt();
+		height = size.at(1).trimmed().toInt();
+	} else {
+		width = config.extra.value(QStringLiteral("width")).toString().toInt();
+		height = config.extra.value(QStringLiteral("height")).toString().toInt();
+	}
+	if (width < 640 || width > 8192)
 		width = 1920;
-	int height = config.extra.value(QStringLiteral("height")).toString().toInt(&sizeOk);
-	if (!sizeOk || height < 480 || height > 8192)
+	if (height < 480 || height > 8192)
 		height = 1080;
 
 	bool ok = true;
@@ -1198,7 +1208,12 @@ void RdpLink::run()
 	freerdp *instance = made->instance;
 	if (!stop && !freerdp_connect(instance)) {
 		if (!stop)
-			fail(connectError(made));
+{
+			const UINT32 code = freerdp_get_last_error(made);
+			fail(connectError(made), !certificateRefused && (code == FREERDP_ERROR_CONNECT_LOGON_FAILURE
+				|| code == FREERDP_ERROR_CONNECT_WRONG_PASSWORD || code == FREERDP_ERROR_AUTHENTICATION_FAILED
+				|| code == FREERDP_ERROR_CONNECT_NO_OR_MISSING_CREDENTIALS));
+		}
 	} else if (!stop) {
 		sinceFrame.start();
 		while (!stop && !freerdp_shall_disconnect_context(made)) {

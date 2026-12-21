@@ -3,7 +3,8 @@
 
 #include "audioplayer.h"
 
-#include "actionsdialog.h"
+#include "devicepage.h"
+#include "passwordprompt.h"
 #include "certificateprompt.h"
 #include "mediadialog.h"
 #include "streamdialog.h"
@@ -33,6 +34,7 @@
 #include <QStatusBar>
 #include <QUrl>
 #include <QTimer>
+#include <QToolButton>
 
 using namespace kvmux;
 
@@ -120,6 +122,17 @@ SessionWindow::SessionWindow(Session *session, QWidget *parent)
 		if (state == Device::State::Connected && m_relativeMouse && m_relativeMouse->isChecked())
 			m_device->setMouseRelative(true);
 	});
+	// A failure is told over the picture, with a way to try again and, after a refused login,
+	// a place for another password.
+	m_failure = new FailurePanel(m_view);
+	connect(m_failure, &FailurePanel::retryRequested, this, &SessionWindow::reconnect);
+	connect(m_failure, &FailurePanel::passwordEntered, this, [this](const QString &password, bool remember) {
+		m_device->setPassword(password);
+		if (remember)
+			emit passwordToRemember(m_session->id(), password);
+		reconnect();
+	});
+	connect(device, &Device::stateChanged, this, &SessionWindow::updateFailure);
 	// Queued: the question must not open in the middle of the failing connection.
 	connect(device, &Device::certificateRejected, this, &SessionWindow::askAboutCertificate, Qt::QueuedConnection);
 
@@ -203,6 +216,7 @@ SessionWindow::SessionWindow(Session *session, QWidget *parent)
 	// The session may be older than this window: show what it has.
 	session->setPersonAttached(true);
 	updateControl();
+	updateFailure();
 	if (m_feed->latestFrame().isValid())
 		m_view->showFrame(m_feed->latestFrame());
 }
@@ -240,6 +254,7 @@ bool SessionWindow::eventFilter(QObject *watched, QEvent *event)
 {
 	if (watched == m_view && event->type() == QEvent::Resize) {
 		m_banner->place();
+		m_failure->place();
 		m_recordBadge->move(m_view->width() - m_recordBadge->width() - 12, 12);
 		if (m_matchWindow && m_matchWindow->isChecked())
 			m_screenSizeTimer.start(); // again with each step of a drag: it fires once the drag rests
@@ -271,6 +286,34 @@ void SessionWindow::buildMenus()
 			dialog->show(); // beside the picture, which shows what a change does
 		});
 		stream->setObjectName(QStringLiteral("streamSettings"));
+	}
+	// The machine's sound plays on this computer unless the device is set up otherwise (its
+	// Sound setting). Muting is for the moment, and remembered for each device.
+	if (m_device->capabilities().testFlag(Capability::Audio)
+		&& m_device->config().extra.value(QStringLiteral("sound")).toString().trimmed().toLower() != QLatin1String("off")) {
+		const QString key = QStringLiteral("mute/%1").arg(m_device->config().id);
+		m_audio = new AudioPlayer(m_device, this);
+		QAction *mute = session->addAction(tr("Mute Sound"));
+		mute->setObjectName(QStringLiteral("muteSound"));
+		mute->setCheckable(true);
+		mute->setChecked(QSettings().value(key, false).toBool());
+		m_audio->setOn(!mute->isChecked());
+		auto *button = new QToolButton(this);
+		button->setObjectName(QStringLiteral("muteButton"));
+		button->setAutoRaise(true);
+		button->setFocusPolicy(Qt::NoFocus);
+		statusBar()->addPermanentWidget(button);
+		const auto show = [button, mute] {
+			button->setText(mute->isChecked() ? tr("Sound: muted") : tr("Sound: on"));
+			button->setToolTip(mute->isChecked() ? tr("Click to hear the machine's sound") : tr("Click to mute the machine's sound"));
+		};
+		show();
+		connect(button, &QToolButton::clicked, mute, &QAction::toggle);
+		connect(mute, &QAction::toggled, this, [this, key, show](bool muted) {
+			QSettings().setValue(key, muted);
+			m_audio->setOn(!muted);
+			show();
+		});
 	}
 	session->addSeparator();
 	m_record = session->addAction(tr("Start Recording..."), this, &SessionWindow::toggleRecording);
@@ -365,38 +408,29 @@ void SessionWindow::buildMenus()
 
 	if (m_device->capabilities().testFlag(Capability::Resize)) {
 		// The machine's screen takes the size of the picture's place in this window, so that
-		// nothing is scaled. Remembered for each device.
-		const QString key = QStringLiteral("matchWindow/%1").arg(m_device->config().id);
+		// nothing is scaled. It is the device's own Screen size setting, "window"; switching it
+		// off here gives the device the fixed size it had, or the usual one.
+		const QVariantMap &extra = m_device->config().extra;
+		const QString size = extra.value(QStringLiteral("size")).toString().trimmed().toLower();
+		const QString fixedSize = size == QLatin1String("window") ? QString() : size;
+		// Before the setting existed, this was kept apart, for each device.
+		const QString oldKey = QStringLiteral("matchWindow/%1").arg(m_device->config().id);
+		const bool oldChoice = size.isEmpty() && !extra.contains(QStringLiteral("width")) && settings.value(oldKey, false).toBool();
 		m_matchWindow = view->addAction(tr("Match Window Size"));
 		m_matchWindow->setObjectName(QStringLiteral("matchWindowSize"));
 		m_matchWindow->setCheckable(true);
-		m_matchWindow->setChecked(settings.value(key, false).toBool());
+		m_matchWindow->setChecked(size == QLatin1String("window") || oldChoice);
 		m_matchWindow->setToolTip(tr("The remote screen takes this window's size. While a recording runs, it keeps the size it has."));
 		m_screenSizeTimer.setSingleShot(true);
 		m_screenSizeTimer.setInterval(350);
 		connect(&m_screenSizeTimer, &QTimer::timeout, this, &SessionWindow::applyScreenSize);
-		connect(m_matchWindow, &QAction::toggled, this, [this, key](bool on) {
-			QSettings().setValue(key, on);
+		connect(m_matchWindow, &QAction::toggled, this, [this, oldKey, fixedSize](bool on) {
+			QSettings().remove(oldKey);
+			emit deviceSettingChanged(m_session->id(), QStringLiteral("size"), on ? QStringLiteral("window") : fixedSize);
 			applyScreenSize();
 		});
 		if (m_matchWindow->isChecked())
 			m_screenSizeTimer.start();
-	}
-
-	if (m_device->capabilities().testFlag(Capability::Audio)) {
-		// The machine's sound, on this computer's speakers: off until asked for, and remembered
-		// for each device.
-		const QString key = QStringLiteral("sound/%1").arg(m_device->config().id);
-		m_audio = new AudioPlayer(m_device, this);
-		QAction *sound = view->addAction(tr("Sound"));
-		sound->setObjectName(QStringLiteral("sound"));
-		sound->setCheckable(true);
-		sound->setChecked(settings.value(key, false).toBool());
-		m_audio->setOn(sound->isChecked());
-		connect(sound, &QAction::toggled, this, [this, key](bool on) {
-			QSettings().setValue(key, on);
-			m_audio->setOn(on);
-		});
 	}
 
 	if (m_device->capabilities().testFlag(Capability::MouseRelative)) {
@@ -531,13 +565,34 @@ void SessionWindow::updateRecording()
 	m_recordStatus->setText(text);
 }
 
+void SessionWindow::updateFailure()
+{
+	if (m_device->state() != Device::State::Failed) {
+		const bool hadFocus = m_failure->isAncestorOf(focusWidget());
+		m_failure->hide();
+		if (hadFocus)
+			m_view->setFocus();
+		return;
+	}
+	m_view->releaseAllKeys();
+	if (m_askingAboutCertificate)
+		return; // the question is the next step; the panel comes if the answer is no
+	m_failure->showFailure(m_device->stateMessage(), m_device->loginRefused(), m_device->config().user);
+}
+
 void SessionWindow::askAboutCertificate(const QByteArray &sha256, const QString &details)
 {
 	if (sha256.isEmpty())
 		return; // nothing to trust; the status line says what failed
 	const bool changed = !m_device->config().tlsFingerprint.isEmpty();
-	if (!askToTrustCertificate(this, m_device->config().name, changed, details))
+	m_askingAboutCertificate = true;
+	m_failure->hide();
+	const bool trusted = askToTrustCertificate(this, m_device->config().name, changed, details);
+	m_askingAboutCertificate = false;
+	if (!trusted) {
+		updateFailure();
 		return;
+	}
 	m_device->trustCertificate(sha256);
 	emit configChanged(m_device->config());
 	m_device->open();
@@ -569,7 +624,7 @@ void SessionWindow::updateStatus()
 	case Device::State::Connected: text = tr("Connected"); break;
 	case Device::State::Failed: text = tr("Failed"); break;
 	}
-	if (!m_device->stateMessage().isEmpty())
+	if (!m_device->stateMessage().isEmpty() && m_device->stateMessage() != text)
 		text += QStringLiteral(": ") + m_device->stateMessage();
 
 	if (m_session->agentAttached())

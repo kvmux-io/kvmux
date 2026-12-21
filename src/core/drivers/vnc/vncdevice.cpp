@@ -20,7 +20,11 @@ VncDevice::VncDevice(const DeviceConfig &config, QObject *parent) : Device(confi
 			emit videoFrame(VideoFrame(image));
 	});
 	connect(&m_rfb, &RfbClient::cursor, this, &Device::pointerShapeChanged);
-	connect(&m_rfb, &RfbClient::failed, this, &VncDevice::fail);
+	connect(&m_rfb, &RfbClient::failed, this, [this](const QString &message) {
+		if (m_rfb.loginRefused())
+			markLoginRefused();
+		fail(message);
+	});
 	connect(&m_rfb, &RfbClient::startTls, this, [this] {
 		if (m_socket)
 			m_socket->startClientEncryption();

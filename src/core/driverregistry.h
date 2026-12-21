@@ -26,6 +26,17 @@ public:
 		// For a setting with a fixed set of values: each value and what a person reads for
 		// it. The first is the one an empty setting means; it is saved as empty.
 		QList<QPair<QString, QString>> choices;
+		// What kind of thing it is, for a front end to offer the right control.
+		enum class Kind {
+			Text,       // or one of choices, when there are any
+			Number,     // a whole number from minimum to maximum; fallback is what empty means
+			ScreenSize, // "" (the driver's usual size), "window" (as large as the window that
+			            // shows it) or "<width>x<height>" in pixels
+		};
+		Kind kind = Kind::Text;
+		int minimum = 0, maximum = 0, fallback = 0;
+		QString unit;     // Number: after the value, for example "MB"
+		QString zeroText; // Number: what a person reads for 0, when 0 means something special
 	};
 
 	struct Driver {
@@ -41,6 +52,7 @@ public:
 		// and shows none; a front end lets the person pick, and opens that one with the setting
 		// filled in (SessionManager::open with a port).
 		QString portField;
+		bool passwordOptional = false; // some of these devices take a connection without one
 	};
 
 	static DriverRegistry &instance();

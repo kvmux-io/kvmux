@@ -33,6 +33,9 @@ public:
 	// file. Returns the id, or an empty string when the file cannot be written.
 	QString save(DeviceConfig config);
 	bool remove(const QString &id);
+	// Puts the devices in this order, by their ids; one that is not named keeps its place
+	// after those that are.
+	bool reorder(const QStringList &ids);
 
 signals:
 	void changed();

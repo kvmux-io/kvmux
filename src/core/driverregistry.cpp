@@ -47,11 +47,14 @@ void registerBuiltinDrivers()
 	done = true;
 	DriverRegistry::instance().add({QStringLiteral("glkvm"), QStringLiteral("GL.iNet Comet (GLKVM)"),
 		[](const DeviceConfig &config, QObject *parent) -> Device * { return new GlkvmDevice(config, parent); },
-		QStringLiteral("https://192.168.1.50"), QStringLiteral("admin"), {},
+		QStringLiteral("https://192.168.1.50"), QStringLiteral("admin"),
+		QStringLiteral("admin, unless your device's own login page asks for a user name"),
 		{{QStringLiteral("video"), QStringLiteral("Video format"),
 			QStringLiteral("H.264 or H.265 sets the device to it, for all its users"),
 			{{QString(), QStringLiteral("As the device is set")}, {QStringLiteral("h264"), QStringLiteral("H.264")},
-			 {QStringLiteral("h265"), QStringLiteral("H.265")}}}}});
+			 {QStringLiteral("h265"), QStringLiteral("H.265")}}},
+		 {QStringLiteral("sound"), QStringLiteral("Sound"), QStringLiteral("Whether the machine's sound plays on this computer"),
+			{{QString(), QStringLiteral("On this computer")}, {QStringLiteral("off"), QStringLiteral("Not played")}}}}});
 	DriverRegistry::instance().add({QStringLiteral("proxmox"), QStringLiteral("Proxmox VE console"),
 		[](const DeviceConfig &config, QObject *parent) -> Device * { return new ProxmoxDevice(config, parent); },
 		QStringLiteral("https://pve.example:8006"), QStringLiteral("root@pam"),
@@ -62,14 +65,15 @@ void registerBuiltinDrivers()
 	DriverRegistry::instance().add({QStringLiteral("vnc"), QStringLiteral("VNC server"),
 		[](const DeviceConfig &config, QObject *parent) -> Device * { return new VncDevice(config, parent); },
 		QStringLiteral("vnc://pc.example:5900"), QString(),
-		QStringLiteral("Not needed for a VNC password alone"), {}});
+		QStringLiteral("Not needed for a VNC password alone"), {}, {}, true});
 #ifdef KVMUX_HAVE_RDP
 	DriverRegistry::instance().add({QStringLiteral("rdp"), QStringLiteral("Windows Remote Desktop (RDP)"),
 		[](const DeviceConfig &config, QObject *parent) -> Device * { return new RdpDevice(config, parent); },
 		QStringLiteral("rdp://pc.example"), QString(),
 		QStringLiteral("A Windows login; DOMAIN\\user for a domain account"),
-		{{QStringLiteral("width"), QStringLiteral("Width"), QStringLiteral("Of the remote desktop, in pixels; 1920 when empty")},
-		 {QStringLiteral("height"), QStringLiteral("Height"), QStringLiteral("1080 when empty")},
+		{{QStringLiteral("size"), QStringLiteral("Screen size"),
+			QStringLiteral("Of the remote desktop, in pixels. Another size can be typed, for example 1600x900"), {},
+			DriverRegistry::Field::Kind::ScreenSize},
 		 {QStringLiteral("sound"), QStringLiteral("Sound"), QStringLiteral("Where the remote desktop's sound plays"),
 			{{QString(), QStringLiteral("On this computer")}, {QStringLiteral("off"), QStringLiteral("At the remote machine")}}},
 		 {QStringLiteral("clipboard"), QStringLiteral("Clipboard"), QStringLiteral("Which way copied things cross"),
@@ -79,7 +83,8 @@ void registerBuiltinDrivers()
 			{{QString(), QStringLiteral("Text")}, {QStringLiteral("yes"), QStringLiteral("Text and pictures")},
 			 {QStringLiteral("files"), QStringLiteral("Text, pictures and files")}}},
 		 {QStringLiteral("clipboard_limit"), QStringLiteral("Fetch files up to"),
-			QStringLiteral("MB copied on the remote desktop; 256 when empty, 0 for any size")}}});
+			QStringLiteral("The largest copy on the remote desktop that is fetched to this computer"), {},
+			DriverRegistry::Field::Kind::Number, 0, 100000, 256, QStringLiteral("MB"), QStringLiteral("Any size")}}});
 #endif
 }
 

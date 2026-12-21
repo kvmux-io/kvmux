@@ -17,7 +17,7 @@ for a power switch or a hardware KVM's port.
 | GL.iNet Comet (GLKVM firmware) | `glkvm` | H.264 or H.265, whichever the device is set to. The setting `video` (`h264` or `h265`) changes the device to that, for all its users. |
 | Proxmox VE guest console | `proxmox` | The console of one VM or container (VNC through the Proxmox API). Log in with a user such as `root@pam`, or with an API token: `user@realm!token` as the user and the token's secret as the password. Pasted text is typed with a US keyboard layout. Leave the VM ID empty to save the whole server: Connect then lists the guests that login can see, and each one you pick opens in a window of its own. |
 | VNC server | `vnc` | Any VNC server over TCP: `vnc://host`, port 5900 unless given. Log in with the VNC password, or with none. A server that offers encryption with a certificate (VeNCrypt's X509 kinds, as TigerVNC and QEMU have) is used encrypted, and may ask for a user name too; any other connection is not encrypted. macOS Screen Sharing is reached with a macOS user name and password (the login itself is protected, the picture and the keys after it are not); without a user name, its "VNC viewers may control screen with password" option is used. Not yet: anonymous TLS, RealVNC's own encryption. Pasted text goes as characters, whatever the server's keyboard layout. |
-| Windows Remote Desktop (RDP) | `rdp` | A Windows machine's own remote desktop: a login session, not the machine's screen, so nothing before Windows runs. One monitor; the settings `width` and `height` give its size (1920 x 1080 when left out). Log in with a Windows user; `DOMAIN\user` for a domain account. The mouse pointer is not part of the picture: the window shows it as its own pointer, and pictures taken by the CLI or an agent have none. Copied text is shared through the clipboard: the setting `clipboard` is `send` (from this computer to the remote desktop; the default), `receive`, `both` or `off`. Text only, unless the setting `clipboard_images` says more: `yes` lets copied pictures cross too, and `files` pictures and files. Files copied on this computer cross when they are pasted on the remote desktop. Files copied there are fetched at once, into a temporary folder that is emptied at the next connection, and only up to the setting `clipboard_limit` in MB (256 when left out, `0` for any size); the window's status line says when a copy was too large. This computer's clipboard is told to the remote desktop only while its window is the active one. In builds with FreeRDP only (see Build). |
+| Windows Remote Desktop (RDP) | `rdp` | A Windows machine's own remote desktop: a login session, not the machine's screen, so nothing before Windows runs. One monitor; the setting `size` gives its size: `window` (as large as the window that shows it, which new devices get), or a size such as `2560x1440` (1920 x 1080 when left out). Log in with a Windows user; `DOMAIN\user` for a domain account. The mouse pointer is not part of the picture: the window shows it as its own pointer, and pictures taken by the CLI or an agent have none. Copied text is shared through the clipboard: the setting `clipboard` is `send` (from this computer to the remote desktop; the default), `receive`, `both` or `off`. Text only, unless the setting `clipboard_images` says more: `yes` lets copied pictures cross too, and `files` pictures and files. Files copied on this computer cross when they are pasted on the remote desktop. Files copied there are fetched at once, into a temporary folder that is emptied at the next connection, and only up to the setting `clipboard_limit` in MB (256 when left out, `0` for any size); the window's status line says when a copy was too large. This computer's clipboard is told to the remote desktop only while its window is the active one. In builds with FreeRDP only (see Build). |
 
 ## Layout
 
@@ -110,6 +110,18 @@ chmod +x kvmux-x86_64.AppImage
 ./kvmux-x86_64.AppImage cli devices
 ```
 
+**Tools > Install Command Line Tool...** makes `kvmux-cli` a command that terminals know. On
+Windows it adds kvmux's folder to your Path (the installer offers the same); on macOS it makes
+`/usr/local/bin/kvmux-cli` a link to the tool inside the application; on Linux it puts the
+command into `~/.local/bin`.
+
+The main window lists the devices. **Add...** and a row's menu (the three dots, or a right
+click) open a device's settings in the same window, with a way back that asks before it drops
+a change. Dragging a row puts the device elsewhere in the list. A device saved without a
+password is asked for it when it connects. When a connection fails, its window says why over
+the picture, with a button to try again; after a refused login it takes another password
+there.
+
 The Windows builds also come as one installer for both processors
 (`packaging/windows/kvmux.iss`, for Inno Setup): it carries the x64 and the ARM64 build and
 installs the one that fits the machine, for the current user without a question from Windows,
@@ -137,8 +149,8 @@ In a device's window, while the picture has the focus, every key and the mouse g
 | Ctrl+Alt+Shift+R | Start a recording, or stop the one that runs |
 | Ctrl+Alt+W | Close the session window |
 | Keys menu | Combinations such as Ctrl+Alt+Delete; whether the Windows key, Alt+Tab and Alt+F4 go to the device (Windows only so far). Where they do not, Alt+F4 closes the session window and the device does not get it; the menu's own Alt+F4 sends it |
-| View menu | Small local pointer; which screen edge the full-screen bar uses; relative mouse; sound; match window size |
-| Session menu | Start and stop a recording, its quality and its sound; virtual media; stream settings; connect again |
+| View menu | Small local pointer; which screen edge the full-screen bar uses; relative mouse; match window size |
+| Session menu | Start and stop a recording, its quality and its sound; mute the sound; virtual media; stream settings; connect again |
 
 **Relative mouse** (View menu, GL.iNet KVMs, remembered for each device) is for machines that
 ignore the usual mouse, which reports where the pointer is: some firmware screens and boot
@@ -148,15 +160,16 @@ captures it; pressing and releasing Ctrl+Alt alone frees it, and so does leaving
 Without relative mouse the pointer is never captured, in a window or in full screen. The kind
 of mouse is a setting of the KVM for all its users; kvmux sets it back when the session ends.
 
-**Sound** (View > Sound, off at first, remembered for each device): the machine's sound plays
-on this computer's default output. Remote Desktop has it always; the device's Sound setting
-can leave it at the remote machine instead. A GL.iNet KVM has it when the machine sends sound
-through HDMI: choose the KVM as the sound output there. It comes over a second connection
+**Sound**: the machine's sound plays on this computer's default output, unless the device's
+Sound setting says otherwise (for Remote Desktop: at the remote machine; for a GL.iNet KVM: not
+played). **Session > Mute Sound**, or the button in the window's status line, silences it for
+the moment; that is remembered for each device. Remote Desktop has sound always. A GL.iNet KVM
+has it when the machine sends sound through HDMI: choose the KVM as the sound output there. It comes over a second connection
 (WebRTC) beside the video, which the KVM must be reachable for directly. VNC and Proxmox
 consoles have no sound.
 
-**Match Window Size** (View menu, Remote Desktop, off at first, remembered for each device)
-gives the remote desktop the size of the window's picture, a moment after the window stops
+**Match Window Size** (View menu, Remote Desktop; it is the device's Screen size setting, "As
+large as the window") gives the remote desktop the size of the window's picture, a moment after the window stops
 changing, and its scaling from this display's. While a recording runs the size stays as it
 is, so that the recording stays one file; it follows when the recording stops.
 
@@ -182,7 +195,7 @@ stays playable when the program or the computer stops in the middle, an MP4 does
 - When the screen changes its size, the recording goes on in a new file with a number added
   to its name.
 - The sound is recorded with the pictures where the device has it (AAC; unpacked in a Lossless
-  recording), whether or not View > Sound plays it. Session > Record Sound turns that off.
+  recording), whether or not it plays here. Session > Record Sound turns that off.
 
 In full screen, rest the pointer on the top edge for a bar with the Keys menu and Exit Full
 Screen.
@@ -210,13 +223,13 @@ that only that type has:
 kvmux-cli add --name build-vm --driver proxmox --url https://pve.example:8006 \
     --user root@pam --set vmid=100 --password-file password.txt
 kvmux-cli add --name office-pc --driver rdp --url rdp://pc.example \
-    --user alice --set width=2560 --set height=1440 --password-file password.txt
+    --user alice --set size=2560x1440 --password-file password.txt
 ```
 
 A device can have **actions**: what else belongs to the machine but is not the KVM's own doing,
 such as a network socket that powers it or a switch in front of it. An action is a web request
-(GET, POST or PUT, with headers and a body) or a command run on this computer. Add them under
-**Edit > Actions...**; they then appear in the device's context menu and in its window's
+(GET, POST or PUT, with headers and a body) or a command run on this computer. Add them in the
+device's settings, under **Actions**; they then appear in the device's context menu and in its window's
 **Actions** menu. `{host}` in an action stands for the host of the device's address. An action
 can ask before it runs, and agents may run only those you open to them. Actions are saved in
 the device list as plain text, so a token in a header is readable there.

@@ -37,12 +37,17 @@ QPushButton[role="primary"]:disabled { background: @raised; color: @faint; borde
 QToolButton::menu-indicator { image: none; }
 
 /* Fields */
-QLineEdit, QComboBox {
+QLineEdit, QComboBox, QSpinBox {
 	background: @surface; border: 1px solid @border; border-radius: 7px; padding: 6px 9px; min-height: 18px;
 	selection-background-color: @accent; selection-color: @onAccent;
 }
-QLineEdit:focus, QComboBox:focus { border-color: @accent; }
-QLineEdit:disabled, QComboBox:disabled { color: @faint; }
+QLineEdit:focus, QComboBox:focus, QSpinBox:focus { border-color: @accent; }
+QLineEdit:disabled, QComboBox:disabled, QSpinBox:disabled { color: @faint; }
+QSpinBox::up-button, QSpinBox::down-button { border: none; background: transparent; width: 22px; }
+QSpinBox::up-button:hover, QSpinBox::down-button:hover { background: @hover; }
+QSpinBox::up-arrow { image: url(:/style/arrow-up.png); width: 10px; height: 6px; }
+QSpinBox::down-arrow { image: url(:/style/arrow-down.png); width: 10px; height: 6px; }
+QComboBox QLineEdit { border: none; background: transparent; padding: 0; min-height: 0; }
 QComboBox::drop-down { border: none; width: 24px; }
 QComboBox QAbstractItemView {
 	background: @surface; border: 1px solid @border; border-radius: 8px; padding: 4px; outline: none;
@@ -66,7 +71,15 @@ QProgressBar { background: @surface; border: 1px solid @border; border-radius: 7
 QProgressBar::chunk { background: @accent; border-radius: 6px; }
 
 QLabel#hint, QLabel#subtitle { color: @secondary; }
-QLabel#title { font-weight: 600; }
+QLabel#title, QLabel#section { font-weight: 600; }
+
+/* A page that edits something, in the place of the device list */
+QScrollArea#pageScroll, QWidget#pageContent { background: transparent; }
+
+/* Over a session's picture when the device has failed */
+QFrame#failurePanel { background: @surface; border: 1px solid @border; border-radius: 10px; }
+QStatusBar QToolButton { background: transparent; border: none; padding: 2px 8px; color: @secondary; }
+QStatusBar QToolButton:hover { background: @hover; color: @text; }
 
 /* The device list: the rows are painted by DeviceDelegate */
 QListWidget#deviceList { background: transparent; border: none; outline: none; padding: 0; }

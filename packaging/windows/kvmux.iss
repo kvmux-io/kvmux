@@ -54,6 +54,8 @@ WizardSmallImageFile={#Branding}\installer\windows\wizard-header-55x58.png,{#Bra
 Compression=lzma2/max
 SolidCompression=yes
 CloseApplications=yes
+; The Path may change (the task below): running programs are told to read it again.
+ChangesEnvironment=yes
 VersionInfoProductName=kvmux
 VersionInfoDescription=kvmux Setup
 VersionInfoCopyright=Copyright 2026 Adam Haile
@@ -63,6 +65,7 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
+Name: "addtopath"; Description: "Add kvmux-cli to the Path, for use in terminals"; GroupDescription: "Command line:"
 
 [Files]
 ; One of the two builds, by the machine's processor. An x64 Windows never has IsArm64.
@@ -77,3 +80,82 @@ Name: "{autodesktop}\kvmux"; Filename: "{app}\kvmux.exe"; Tasks: desktopicon
 
 [Run]
 Filename: "{app}\kvmux.exe"; Description: "{cm:LaunchProgram,kvmux}"; Flags: nowait postinstall skipifsilent
+
+[Code]
+// The Path of whom the installation is for: this user's, or the computer's when it is for
+// everyone. The folder is added when the task is chosen, and taken out again on removal.
+function PathRoot(): Integer;
+begin
+  if IsAdminInstallMode then
+    Result := HKEY_LOCAL_MACHINE
+  else
+    Result := HKEY_CURRENT_USER;
+end;
+
+function PathKey(): String;
+begin
+  if IsAdminInstallMode then
+    Result := 'SYSTEM\CurrentControlSet\Control\Session Manager\Environment'
+  else
+    Result := 'Environment';
+end;
+
+procedure ChangePath(const Folder: String; Add: Boolean);
+var
+  Path, Rest, Part, Kept: String;
+  At: Integer;
+  Found: Boolean;
+begin
+  if not RegQueryStringValue(PathRoot(), PathKey(), 'Path', Path) then
+    Path := '';
+  Kept := '';
+  Found := False;
+  Rest := Path;
+  while Rest <> '' do
+  begin
+    At := Pos(';', Rest);
+    if At = 0 then
+    begin
+      Part := Rest;
+      Rest := '';
+    end
+    else
+    begin
+      Part := Copy(Rest, 1, At - 1);
+      Rest := Copy(Rest, At + 1, Length(Rest));
+    end;
+    if Part = '' then
+      Continue;
+    if CompareText(RemoveBackslashUnlessRoot(Part), RemoveBackslashUnlessRoot(Folder)) = 0 then
+      Found := True
+    else
+    begin
+      if Kept <> '' then
+        Kept := Kept + ';';
+      Kept := Kept + Part;
+    end;
+  end;
+  if Add then
+  begin
+    if Found then
+      Exit;
+    if Kept <> '' then
+      Kept := Kept + ';';
+    Kept := Kept + Folder;
+  end
+  else if not Found then
+    Exit;
+  RegWriteExpandStringValue(PathRoot(), PathKey(), 'Path', Kept);
+end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+begin
+  if (CurStep = ssPostInstall) and WizardIsTaskSelected('addtopath') then
+    ChangePath(ExpandConstant('{app}'), True);
+end;
+
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+begin
+  if CurUninstallStep = usUninstall then
+    ChangePath(ExpandConstant('{app}'), False);
+end;
