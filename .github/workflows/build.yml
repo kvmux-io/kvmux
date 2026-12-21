@@ -9,7 +9,8 @@
 # on Windows from vcpkg, see packaging/vcpkg). Both are built once and kept in a cache.
 #
 # For a tag that starts with "v" the macOS app is also signed with a Developer ID certificate
-# and notarized by Apple (the job sign-macos). The Windows builds are not signed yet.
+# and notarized by Apple (the job sign-macos). The Windows builds and their installer (the job
+# installer-windows) are not signed yet.
 name: build
 
 on:
@@ -173,6 +174,66 @@ jobs:
             build/windows-msvc/bin
             !build/windows-msvc/bin/**/*.pdb
             !build/windows-msvc/bin/**/*.ilk
+
+  # One installer for both kinds of Windows: it carries the x64 and the ARM64 build and installs
+  # the one that fits the machine (packaging/windows/kvmux.iss). Not signed yet. Inno Setup is
+  # fetched by its hash, so what packs the installer is the program that was looked at.
+  installer-windows:
+    needs: windows
+    runs-on: windows-2022
+    env:
+      INNO_URL: https://github.com/jrsoftware/issrc/releases/download/is-6_7_4/innosetup-6.7.4.exe
+      INNO_SHA256: a549929319f9120716677c685535ca4671e4b937b5fdc87e2585f32d8eb30e8c
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: kvmux-windows-x64
+          path: build-x64
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: kvmux-windows-arm64
+          path: build-arm64
+      - name: Inno Setup
+        shell: pwsh
+        run: |
+          Invoke-WebRequest $env:INNO_URL -OutFile "$env:RUNNER_TEMP\innosetup.exe"
+          $hash = (Get-FileHash "$env:RUNNER_TEMP\innosetup.exe" -Algorithm SHA256).Hash
+          if ($hash -ne $env:INNO_SHA256) { throw "Inno Setup's installer is not the expected file: $hash" }
+          Start-Process "$env:RUNNER_TEMP\innosetup.exe" -Wait -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/CURRENTUSER', "/DIR=$env:RUNNER_TEMP\inno"
+          if (-not (Test-Path "$env:RUNNER_TEMP\inno\ISCC.exe")) { throw 'Inno Setup did not install' }
+      - name: Installer
+        shell: pwsh
+        run: |
+          foreach ($dir in 'build-x64', 'build-arm64') {
+            if (-not (Test-Path "$dir\kvmux.exe")) { throw "No kvmux.exe in $dir" }
+          }
+          $version = if ($env:GITHUB_REF -like 'refs/tags/v*') { $env:GITHUB_REF_NAME.Substring(1) } else { '0.0.0-dev' }
+          & "$env:RUNNER_TEMP\inno\ISCC.exe" "/DAppVersion=$version" "/DX64Dir=$PWD\build-x64" "/DArm64Dir=$PWD\build-arm64" `
+            "/DOutputDir=$PWD\out" packaging\windows\kvmux.iss
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Get-ChildItem out | Select-Object Name, Length
+      # The installer must install, the installed program must run, and the uninstaller must
+      # leave nothing of the program behind.
+      - name: Install it, run it, remove it
+        shell: pwsh
+        run: |
+          $setup = (Get-ChildItem out\*.exe)[0].FullName
+          $where = "$env:RUNNER_TEMP\installed"
+          $p = Start-Process $setup -Wait -PassThru -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/CURRENTUSER', "/DIR=$where", "/LOG=$env:RUNNER_TEMP\install.log"
+          if ($p.ExitCode) { Get-Content "$env:RUNNER_TEMP\install.log" -Tail 40; throw "Setup ended with $($p.ExitCode)" }
+          & "$where\kvmux-cli.exe" devices
+          if ($LASTEXITCODE) { throw 'The installed kvmux-cli does not run' }
+          $p = Start-Process "$where\unins000.exe" -Wait -PassThru -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART'
+          if ($p.ExitCode) { throw "The uninstaller ended with $($p.ExitCode)" }
+          Start-Sleep 3 # the uninstaller's last step, removing itself, runs after it returns
+          if (Test-Path "$where\kvmux.exe") { throw 'The uninstaller left the program behind' }
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: kvmux-windows-setup
+          path: out/*.exe
 
   # The macOS app as it ships, not yet signed, for Apple Silicon. Homebrew's FFmpeg is a GPL
   # build, and its FreeRDP brings that FFmpeg along, so neither comes from there.
