@@ -43,6 +43,8 @@ private:
 	void saveOrder();
 	bool eventFilter(QObject *watched, QEvent *event) override;
 	void closeEvent(QCloseEvent *event) override;
+	bool event(QEvent *event) override;
+	void resizeEvent(QResizeEvent *event) override;
 	void saveGeometryNow();
 	void removeDevice();
 	void removeConfirmed(const QString &id);
@@ -76,6 +78,9 @@ private:
 	QStackedWidget *m_pages = nullptr; // the list, and over it what edits a device
 	QLabel *m_subtitle = nullptr;
 	NoticeBar *m_notice = nullptr;
+	void keepSizeAcrossScale();
+	qreal m_scale = 0;   // the screen's scale the size below was seen at
+	QSize m_sizeAtScale; // the window's size, in the units that do not change with the scale
 	kvmux::SessionManager m_manager{&m_store, &m_secrets};
 	kvmux::McpServer m_mcp{&m_manager};
 	kvmux::McpHttpServer m_http{&m_mcp};

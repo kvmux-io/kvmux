@@ -38,6 +38,7 @@
 #include <QActionGroup>
 #include <QHBoxLayout>
 #include <QPushButton>
+#include <QScreen>
 #include <QDropEvent>
 #include <QMouseEvent>
 #include <QShortcut>
@@ -57,6 +58,10 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent)
 	// Where it was and how large, from the last run. Qt puts it back on a screen that is there.
 	restoreGeometry(QSettings().value(QStringLiteral("window/geometry")).toByteArray());
 	connect(qApp, &QCoreApplication::aboutToQuit, this, &MainWindow::saveGeometryNow);
+	// The screen can change under a window that is open: a remote desktop session that is
+	// connected again brings its own screen and scale.
+	connect(qGuiApp, &QGuiApplication::primaryScreenChanged, this, [this] { QTimer::singleShot(300, this, &MainWindow::keepSizeAcrossScale); });
+	connect(qGuiApp, &QGuiApplication::screenAdded, this, [this] { QTimer::singleShot(300, this, &MainWindow::keepSizeAcrossScale); });
 
 	auto *page = new QWidget(this);
 	auto *layout = new QVBoxLayout(page);
@@ -461,6 +466,46 @@ void MainWindow::showViewButton()
 void MainWindow::saveGeometryNow()
 {
 	QSettings().setValue(QStringLiteral("window/geometry"), saveGeometry());
+}
+
+bool MainWindow::event(QEvent *event)
+{
+	if (event->type() == QEvent::DevicePixelRatioChange || event->type() == QEvent::ScreenChangeInternal)
+		QTimer::singleShot(300, this, &MainWindow::keepSizeAcrossScale);
+	return QMainWindow::event(event);
+}
+
+void MainWindow::resizeEvent(QResizeEvent *event)
+{
+	QMainWindow::resizeEvent(event);
+	if (m_scale == 0)
+		m_scale = devicePixelRatioF();
+	if (qFuzzyCompare(m_scale, devicePixelRatioF()) && !isMaximized() && !isFullScreen())
+		m_sizeAtScale = size();
+}
+
+// A window made at one scale and shown at another keeps its number of screen pixels where the
+// system does not tell it of the change (a window made while no one was connected to the
+// desktop): at a larger scale it is then smaller than its content. So the size it had is put
+// back, within the screen.
+void MainWindow::keepSizeAcrossScale()
+{
+	const qreal scale = devicePixelRatioF();
+	if (m_scale == 0 || qFuzzyCompare(m_scale, scale) || !m_sizeAtScale.isValid())
+		return;
+	m_scale = scale;
+	if (isMaximized() || isFullScreen())
+		return;
+	QSize wanted = m_sizeAtScale.expandedTo(minimumSize());
+	QRect place(pos(), wanted);
+	if (const QScreen *here = screen()) {
+		const QRect room = here->availableGeometry().adjusted(8, 40, -8, -8); // the frame and title bar
+		place.setSize(wanted.boundedTo(room.size()));
+		place.moveLeft(qBound(room.left(), place.left(), room.right() - place.width() + 1));
+		place.moveTop(qBound(room.top(), place.top(), room.bottom() - place.height() + 1));
+	}
+	move(place.topLeft());
+	resize(place.size());
 }
 
 void MainWindow::closeEvent(QCloseEvent *event)
