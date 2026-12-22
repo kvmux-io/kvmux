@@ -12,8 +12,8 @@
 # packaging/vcpkg. They are built once and kept in a cache.
 #
 # For a tag that starts with "v" the macOS app is also signed with a Developer ID certificate
-# and notarized by Apple (the job sign-macos). The Windows builds and their installer (the job
-# installer-windows) are not signed yet.
+# and notarized by Apple (the job sign-macos), and the Windows programs and their installer are
+# signed with a certificate kept in Certum's cloud (the job sign-windows).
 name: build
 
 on:
@@ -192,14 +192,11 @@ jobs:
             !build/windows-msvc/bin/**/*.ilk
 
   # One installer for both kinds of Windows: it carries the x64 and the ARM64 build and installs
-  # the one that fits the machine (packaging/windows/kvmux.iss). Not signed yet. Inno Setup is
-  # fetched by its hash, so what packs the installer is the program that was looked at.
+  # the one that fits the machine (packaging/windows/kvmux.iss). This one is not signed: it
+  # shows on every full build that the installer still packs, installs and uninstalls.
   installer-windows:
     needs: windows
     runs-on: windows-2022
-    env:
-      INNO_URL: https://github.com/jrsoftware/issrc/releases/download/is-6_7_4/innosetup-6.7.4.exe
-      INNO_SHA256: a549929319f9120716677c685535ca4671e4b937b5fdc87e2585f32d8eb30e8c
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -212,44 +209,86 @@ jobs:
         with:
           name: kvmux-windows-arm64
           path: build-arm64
-      - name: Inno Setup
-        shell: pwsh
-        run: |
-          Invoke-WebRequest $env:INNO_URL -OutFile "$env:RUNNER_TEMP\innosetup.exe"
-          $hash = (Get-FileHash "$env:RUNNER_TEMP\innosetup.exe" -Algorithm SHA256).Hash
-          if ($hash -ne $env:INNO_SHA256) { throw "Inno Setup's installer is not the expected file: $hash" }
-          Start-Process "$env:RUNNER_TEMP\innosetup.exe" -Wait -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/CURRENTUSER', "/DIR=$env:RUNNER_TEMP\inno"
-          if (-not (Test-Path "$env:RUNNER_TEMP\inno\ISCC.exe")) { throw 'Inno Setup did not install' }
       - name: Installer
         shell: pwsh
         run: |
-          foreach ($dir in 'build-x64', 'build-arm64') {
-            if (-not (Test-Path "$dir\kvmux.exe")) { throw "No kvmux.exe in $dir" }
-          }
           $version = if ($env:GITHUB_REF -like 'refs/tags/v*') { $env:GITHUB_REF_NAME.Substring(1) } else { '0.0.0-dev' }
-          & "$env:RUNNER_TEMP\inno\ISCC.exe" "/DAppVersion=$version" "/DX64Dir=$PWD\build-x64" "/DArm64Dir=$PWD\build-arm64" `
-            "/DOutputDir=$PWD\out" packaging\windows\kvmux.iss
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          Get-ChildItem out | Select-Object Name, Length
-      # The installer must install, the installed program must run, and the uninstaller must
-      # leave nothing of the program behind.
+          packaging\windows\build-installer.ps1 -X64Dir build-x64 -Arm64Dir build-arm64 -OutputDir out -Version $version
       - name: Install it, run it, remove it
         shell: pwsh
         run: |
           $setup = (Get-ChildItem out\*.exe)[0].FullName
-          $where = "$env:RUNNER_TEMP\installed"
-          $p = Start-Process $setup -Wait -PassThru -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/CURRENTUSER', "/DIR=$where", "/LOG=$env:RUNNER_TEMP\install.log"
-          if ($p.ExitCode) { Get-Content "$env:RUNNER_TEMP\install.log" -Tail 40; throw "Setup ended with $($p.ExitCode)" }
-          & "$where\kvmux-cli.exe" devices
-          if ($LASTEXITCODE) { throw 'The installed kvmux-cli does not run' }
-          $path = [Environment]::GetEnvironmentVariable('Path', 'User')
-          if (($path -split ';') -notcontains $where) { throw "Setup did not add $where to the Path: $path" }
-          $p = Start-Process "$where\unins000.exe" -Wait -PassThru -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART'
-          if ($p.ExitCode) { throw "The uninstaller ended with $($p.ExitCode)" }
-          Start-Sleep 3 # the uninstaller's last step, removing itself, runs after it returns
-          if (Test-Path "$where\kvmux.exe") { throw 'The uninstaller left the program behind' }
-          $path = [Environment]::GetEnvironmentVariable('Path', 'User')
-          if (($path -split ';') -contains $where) { throw "The uninstaller left $where on the Path" }
+          packaging\windows\test-installer.ps1 -Setup $setup
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: kvmux-windows-setup-unsigned
+          path: out/*.exe
+
+  # The installer people download: every program and library in it, its uninstaller and the
+  # installer itself are signed with the code signing certificate that Certum keeps in its
+  # cloud (packaging/windows/simplysign.ps1). Only for a release tag: the account and the
+  # secret its one-time codes are made from are in the environment "release", which no branch
+  # and no pull request can use, and only the step that logs in gets them. One run at a time:
+  # a one-time code is good for one login, and wrong ones lock the account.
+  sign-windows:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: windows
+    runs-on: windows-2022
+    environment: release
+    concurrency:
+      group: windows-signing
+      cancel-in-progress: false
+    env:
+      CERTUM_THUMBPRINT: ${{ vars.CERTUM_THUMBPRINT }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: kvmux-windows-x64
+          path: build-x64
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: kvmux-windows-arm64
+          path: build-arm64
+      - name: SimplySign Desktop
+        shell: pwsh
+        run: packaging\windows\simplysign.ps1 install
+      - name: Log in
+        shell: pwsh
+        env:
+          CERTUM_USER: ${{ secrets.CERTUM_USER }}
+          CERTUM_OTPAUTH: ${{ secrets.CERTUM_OTPAUTH }}
+        run: packaging\windows\simplysign.ps1 login
+      # What already carries a good signature of its maker (Microsoft's runtime) keeps it.
+      - name: Sign the programs and libraries
+        shell: pwsh
+        run: |
+          $files = @(Get-ChildItem build-x64, build-arm64 -Recurse -File -Include *.exe, *.dll |
+            Where-Object { (Get-AuthenticodeSignature -LiteralPath $_.FullName).Status -ne 'Valid' } | ForEach-Object FullName)
+          Write-Host "$($files.Count) files to sign"
+          packaging\windows\simplysign.ps1 sign @files
+      - name: Installer
+        shell: pwsh
+        run: packaging\windows\build-installer.ps1 -X64Dir build-x64 -Arm64Dir build-arm64 -OutputDir out -Version $env:GITHUB_REF_NAME.Substring(1) -Sign
+      - name: Log out
+        if: always()
+        shell: pwsh
+        run: packaging\windows\simplysign.ps1 logout
+      - name: The installer is signed
+        shell: pwsh
+        run: |
+          $setup = (Get-ChildItem out\*.exe)[0].FullName
+          $signature = Get-AuthenticodeSignature -LiteralPath $setup
+          $thumbprint = ($env:CERTUM_THUMBPRINT -replace '[^0-9A-Fa-f]', '').ToUpperInvariant()
+          if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Thumbprint -ne $thumbprint) { throw "The installer's signature: $($signature.Status)" }
+          if (-not $signature.TimeStamperCertificate) { throw 'The installer has no timestamp' }
+      - name: Install it, run it, remove it
+        shell: pwsh
+        run: |
+          $setup = (Get-ChildItem out\*.exe)[0].FullName
+          packaging\windows\test-installer.ps1 -Setup $setup
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: kvmux-windows-setup

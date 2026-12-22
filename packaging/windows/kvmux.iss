@@ -59,6 +59,11 @@ ChangesEnvironment=yes
 VersionInfoProductName=kvmux
 VersionInfoDescription=kvmux Setup
 VersionInfoCopyright=Copyright 2026 Adam Haile
+; With /DSigned and /Skvmuxsign=command, the uninstaller and the installer are signed.
+#ifdef Signed
+SignTool=kvmuxsign
+SignedUninstaller=yes
+#endif
 
 [Languages]
 Name: "english"; MessagesFile: "compiler:Default.isl"

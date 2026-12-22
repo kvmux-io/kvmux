@@ -4,3 +4,6 @@
 CMakeUserPresets.json
 *.user
 .vs/
+
+# Editor settings of one person
+/.vscode/
