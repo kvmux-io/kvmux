@@ -3,6 +3,7 @@
 
 #include "core/drivers/glkvm/glkvmdevice.h"
 #include "core/drivers/proxmox/proxmoxdevice.h"
+#include "core/drivers/spice/spicedevice.h"
 #include "core/drivers/vnc/vncdevice.h"
 #ifdef KVMUX_HAVE_SSH
 #include "core/drivers/ssh/sshdevice.h"
@@ -75,8 +76,9 @@ void registerBuiltinDrivers()
 		QStringLiteral("A login such as root@pam, or an API token: user@realm!token, with its secret as the password"),
 		{proxmoxGuest, proxmoxNode,
 		 {QStringLiteral("console"), QStringLiteral("Console"),
-			QStringLiteral("A virtual machine has a text console only with a serial port, and a system that uses it"),
+			QStringLiteral("Text: a virtual machine needs a serial port, and a system that uses it. SPICE: its display must be a SPICE one; the machine's sound comes too"),
 			{{QString(), QStringLiteral("The screen; text for a container chosen from the list")}, {QStringLiteral("screen"), QStringLiteral("Always the screen")},
+			 {QStringLiteral("spice"), QStringLiteral("The screen over SPICE, with sound")},
 			 {QStringLiteral("text"), QStringLiteral("Always text")}}}},
 		QStringLiteral("vmid")});
 	DriverRegistry::instance().add({QStringLiteral("vnc"), QStringLiteral("VNC server"),
@@ -86,6 +88,13 @@ void registerBuiltinDrivers()
 		{{QStringLiteral("video"), QStringLiteral("Pictures"),
 			QStringLiteral("Few servers have H.264 video; with the others the pictures are exact either way"),
 			{{QString(), QStringLiteral("H.264 video, where the server has it")}, {QStringLiteral("exact"), QStringLiteral("Always exact")}}}},
+		{}, true});
+	DriverRegistry::instance().add({QStringLiteral("spice"), QStringLiteral("SPICE server"),
+		[](const DeviceConfig &config, QObject *parent) -> Device * { return new SpiceDevice(config, parent); },
+		QStringLiteral("spice://host.example:5900"), QString(), QString(),
+		{{QStringLiteral("tls_port"), QStringLiteral("Encrypted port"),
+			QStringLiteral("The server's TLS port, when it has one. Empty: the connection is not encrypted"), {},
+			DriverRegistry::Field::Kind::Text}},
 		{}, true});
 #ifdef KVMUX_HAVE_RDP
 	DriverRegistry::instance().add({QStringLiteral("rdp"), QStringLiteral("Windows Remote Desktop (RDP)"),

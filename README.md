@@ -20,6 +20,7 @@ console or a virtual machine's serial port on Proxmox. It opens in a terminal wi
 | GL.iNet Comet (GLKVM firmware) | `glkvm` | H.264 or H.265, whichever the device is set to. The setting `video` (`h264` or `h265`) changes the device to that, for all its users. |
 | Proxmox VE guest console | `proxmox` | The console of one VM or container (VNC through the Proxmox API). Log in with a user such as `root@pam`, or with an API token: `user@realm!token` as the user and the token's secret as the password. Pasted text is typed with a US keyboard layout. Leave the VM ID empty to save the whole server: Connect then lists the guests that login can see, and each one you pick opens in a window of its own. |
 | VNC server | `vnc` | Any VNC server over TCP: `vnc://host`, port 5900 unless given. Log in with the VNC password, or with none. A server that offers encryption with a certificate (VeNCrypt's X509 kinds, as TigerVNC and QEMU have) is used encrypted, and may ask for a user name too; any other connection is not encrypted. macOS Screen Sharing is reached with a macOS user name and password (the login itself is protected, the picture and the keys after it are not); without a user name, its "VNC viewers may control screen with password" option is used. Not yet: anonymous TLS, RealVNC's own encryption. Pasted text goes as characters, whatever the server's keyboard layout. |
+| SPICE server | `spice` | The screen of a virtual machine that QEMU or libvirt serves over SPICE, with its sound: `spice://host:5900`. Log in with the SPICE password, or with none. The setting `tls_port` names the server's encrypted port; without it the connection is not encrypted. kvmux has its own SPICE client, which reads the pictures a guest's display driver sends most (plain, LZ and JPEG ones, and video as MJPEG, H.264 or H.265) and asks the server for those. Not yet: the QUIC, GLZ and LZ4 picture kinds (a server that insists on one leaves holes in the picture), drawn text and lines, the guest agent (clipboard, screen size that follows the window), USB devices, the microphone. Pasted text is typed with a US keyboard layout. |
 | Windows Remote Desktop (RDP) | `rdp` | A Windows machine's own remote desktop: a login session, not the machine's screen, so nothing before Windows runs. One monitor; the setting `size` gives its size: `window` (as large as the window that shows it, which new devices get), or a size such as `2560x1440` (1920 x 1080 when left out). Log in with a Windows user; `DOMAIN\user` for a domain account. The mouse pointer is not part of the picture: the window shows it as its own pointer, and pictures taken by the CLI or an agent have none. Copied text is shared through the clipboard: the setting `clipboard` is `send` (from this computer to the remote desktop; the default), `receive`, `both` or `off`. Text only, unless the setting `clipboard_images` says more: `yes` lets copied pictures cross too, and `files` pictures and files. Files copied on this computer cross when they are pasted on the remote desktop. Files copied there are fetched at once, into a temporary folder that is emptied at the next connection, and only up to the setting `clipboard_limit` in MB (256 when left out, `0` for any size); the window's status line says when a copy was too large. This computer's clipboard is told to the remote desktop only while its window is the active one. In builds with FreeRDP only (see Build). |
 | SSH | `ssh` | A shell on a machine, as text: `ssh://server`, port 22 unless given, or a name from `~/.ssh/config`. That file is read as `ssh` reads it (host name, port, user, keys, jump hosts) unless the setting `config` is `no`. It logs in with the keys `ssh` would use, or the one the setting `key` names, then with the password, which is also tried as a key's passphrase. A host whose key is in your `known_hosts` is trusted; for any other, kvmux asks once and keeps the answer in its own file (`ssh_hosts`, beside the device list), never in `known_hosts`. The setting `command` runs a program in place of the login shell. **Leave the address empty to get every host of `~/.ssh/config`:** Connect then lists them, and each one you pick opens in a window of its own. On Windows the keys of the SSH agent are not used: libssh cannot reach it there. |
 
@@ -28,13 +29,20 @@ the web interface shows for a container, and for a virtual machine its serial po
 one and its system puts a login there. A container picked from a server's guest list opens as
 text by itself.
 
+With `console` at `spice`, a Proxmox virtual machine's screen comes over SPICE in place of VNC,
+which adds the machine's sound. The machine needs a SPICE display (Hardware > Display: SPICE)
+and, for sound, an audio device with the SPICE back end. The connection goes through the
+Proxmox server's SPICE proxy (port 3128), encrypted, and is checked against the certificate
+authority the server names; the login needs the `VM.Console` right, as for VNC.
+
 ## Layout
 
 | Folder | What it is |
 |---|---|
 | `src/core` | The headless core: the `Device` interface, the driver registry, the video decoder, sessions. |
 | `src/core/mcp` | The MCP server: the tools, and the HTTP transport. |
-| `src/core/drivers` | One folder per driver: `glkvm`, `proxmox`, `vnc`, `rdp`. |
+| `src/core/drivers` | One folder per driver: `glkvm`, `proxmox`, `vnc`, `spice`, `rdp`, `ssh`. |
+| `src/core/spice` | The SPICE protocol: the client, its picture formats, the login ticket. |
 | `src/core/rfb` | The RFB (VNC) protocol, without a transport, for drivers that carry it. |
 | `src/cli` | `kvmux-cli`: the core without windows. `snapshot` saves one picture, `record` a video. |
 | `src/app` | `kvmux`: the GUI. |
@@ -180,8 +188,9 @@ Sound setting says otherwise (for Remote Desktop: at the remote machine; for a G
 played). **Session > Mute Sound**, or the button in the window's status line, silences it for
 the moment; that is remembered for each device. Remote Desktop has sound always. A GL.iNet KVM
 has it when the machine sends sound through HDMI: choose the KVM as the sound output there. It comes over a second connection
-(WebRTC) beside the video, which the KVM must be reachable for directly. VNC and Proxmox
-consoles have no sound.
+(WebRTC) beside the video, which the KVM must be reachable for directly. SPICE has sound,
+as a device of its own or as a Proxmox machine's console; VNC, and a Proxmox console over
+VNC, have none.
 
 **Match Window Size** (View menu, Remote Desktop; it is the device's Screen size setting, "As
 large as the window") gives the remote desktop the size of the window's picture, a moment after the window stops
@@ -202,7 +211,7 @@ stays playable when the program or the computer stops in the middle, an MP4 does
 
 - A KVM's video is saved as it arrives, the very pictures the KVM made, at next to no cost.
   The recording begins with the stream's next key frame, a moment after the start.
-- The pictures of VNC, Remote Desktop and Proxmox consoles are compressed by kvmux: with the
+- The pictures of VNC, SPICE, Remote Desktop and Proxmox consoles are compressed by kvmux: with the
   system's H.264 encoder (Media Foundation, VideoToolbox, VA-API), or with MPEG-4 where there
   is none. Session > Recording Quality chooses how: Standard (small files), High (about three
   times the bits, for sharp text and clean movement) or Lossless (every pixel, as Ut Video;

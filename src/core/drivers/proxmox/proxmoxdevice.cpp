@@ -23,6 +23,18 @@ ProxmoxDevice::ProxmoxDevice(const DeviceConfig &config, QObject *parent)
 	  m_text(config.extra.value(QStringLiteral("console")).toString().trimmed().toLower() == QLatin1String("text")),
 	  m_keepAlive(new QTimer(this))
 {
+	m_spiceWanted = config.extra.value(QStringLiteral("console")).toString().trimmed().toLower() == QLatin1String("spice");
+	connect(&m_spice, &SpiceClient::ready, this, [this] { setState(State::Connected); });
+	connect(&m_spice, &SpiceClient::frame, this, [this](const QImage &image) {
+		if (m_videoWanted)
+			emit videoFrame(VideoFrame(image));
+	});
+	connect(&m_spice, &SpiceClient::cursor, this, &Device::pointerShapeChanged);
+	connect(&m_spice, &SpiceClient::audio, this, [this](const AudioChunk &chunk) {
+		if (audioWanted())
+			emit audioChunk(chunk);
+	});
+	connect(&m_spice, &SpiceClient::failed, this, &ProxmoxDevice::fail);
 	// The server ends a text console that says nothing for a while.
 	m_keepAlive->setInterval(30000);
 	connect(m_keepAlive, &QTimer::timeout, this, [this] {
@@ -53,6 +65,8 @@ Capabilities ProxmoxDevice::capabilities() const
 {
 	if (m_text)
 		return Capability::Terminal | Capability::PasteText;
+	if (m_spiceWanted)
+		return Capability::Video | Capability::Keyboard | Capability::MouseAbsolute | Capability::PasteText | Capability::Audio;
 	return Capability::Video | Capability::Keyboard | Capability::MouseAbsolute | Capability::PasteText;
 }
 
@@ -126,6 +140,7 @@ void ProxmoxDevice::fail(const QString &message)
 void ProxmoxDevice::dropSocket(bool abort)
 {
 	m_rfb.stopTyping();
+	m_spice.close();
 	m_keepAlive->stop();
 	m_textReady = false;
 	if (!m_socket)
@@ -239,6 +254,10 @@ void ProxmoxDevice::requestConsole()
 {
 	setState(State::Connecting, tr("Opening the console"));
 	const QString path = QStringLiteral("/nodes/%1/%2/%3").arg(m_node, m_kind, config().extra.value(QStringLiteral("vmid")).toString().trimmed());
+	if (m_spiceWanted) {
+		requestSpice(path);
+		return;
+	}
 	QNetworkRequest request = apiRequest(path + (m_text ? QStringLiteral("/termproxy") : QStringLiteral("/vncproxy")));
 	request.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/x-www-form-urlencoded"));
 	QNetworkReply *reply = watch(m_network->post(request, m_text ? QByteArray() : QByteArrayLiteral("websocket=1")));
@@ -283,6 +302,35 @@ void ProxmoxDevice::requestConsole()
 		QWebSocketHandshakeOptions options;
 		options.setSubprotocols({QStringLiteral("binary")});
 		m_socket->open(apiRequest(path + query, true), options);
+	});
+}
+
+// The screen over SPICE: the server gives a ticket and says where its SPICE proxy is.
+void ProxmoxDevice::requestSpice(const QString &path)
+{
+	QNetworkRequest request = apiRequest(path + QStringLiteral("/spiceproxy"));
+	request.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/x-www-form-urlencoded"));
+	// The proxy is asked for under the name this device reaches the server by.
+	QNetworkReply *reply = watch(m_network->post(request, "proxy=" + QUrl::toPercentEncoding(config().url.host())));
+	connect(reply, &QNetworkReply::finished, this, [this, reply] {
+		if (!replyOk(reply, tr("The SPICE console could not be opened (the guest's display must be SPICE, and it must be a virtual machine)")))
+			return;
+		const QJsonObject data = QJsonDocument::fromJson(reply->readAll()).object().value(QLatin1String("data")).toObject();
+		const QUrl proxy(data.value(QLatin1String("proxy")).toString());
+		SpiceEndpoint endpoint;
+		endpoint.host = data.value(QLatin1String("host")).toString();
+		endpoint.tlsPort = data.value(QLatin1String("tls-port")).toVariant().toInt();
+		endpoint.password = data.value(QLatin1String("password")).toString();
+		endpoint.proxyHost = proxy.host();
+		endpoint.proxyPort = proxy.port(3128);
+		// The authority's certificate comes with its line ends written out as two characters.
+		endpoint.authorities = QSslCertificate::fromData(data.value(QLatin1String("ca")).toString().replace(QLatin1String("\\n"), QLatin1String("\n")).toLatin1());
+		endpoint.certificateSubject = data.value(QLatin1String("host-subject")).toString();
+		if (endpoint.host.isEmpty() || endpoint.tlsPort <= 0 || endpoint.proxyHost.isEmpty() || endpoint.authorities.isEmpty()) {
+			fail(tr("The server gave no SPICE ticket"));
+			return;
+		}
+		m_spice.open(endpoint);
 	});
 }
 
@@ -339,21 +387,37 @@ void ProxmoxDevice::stopVideo()
 
 void ProxmoxDevice::sendKey(quint16 hidUsage, bool down)
 {
+	if (m_spiceWanted) {
+		m_spice.sendKey(hidUsage, down);
+		return;
+	}
 	m_rfb.sendKey(hidUsage, down);
 }
 
 void ProxmoxDevice::sendMouseMoveAbsolute(double x, double y)
 {
+	if (m_spiceWanted) {
+		m_spice.sendPointerMove(x, y);
+		return;
+	}
 	m_rfb.sendPointerMove(x, y);
 }
 
 void ProxmoxDevice::sendMouseButton(MouseButton button, bool down)
 {
+	if (m_spiceWanted) {
+		m_spice.sendPointerButton(button, down);
+		return;
+	}
 	m_rfb.sendPointerButton(button, down);
 }
 
 void ProxmoxDevice::sendMouseWheel(int dx, int dy)
 {
+	if (m_spiceWanted) {
+		m_spice.sendWheel(dx, dy);
+		return;
+	}
 	m_rfb.sendWheel(dx, dy);
 }
 
@@ -363,6 +427,10 @@ void ProxmoxDevice::pasteText(const QString &text)
 {
 	if (m_text) {
 		sendTerminalInput(text.toUtf8());
+		return;
+	}
+	if (m_spiceWanted) {
+		m_spice.typeText(text);
 		return;
 	}
 	m_rfb.typeText(text);

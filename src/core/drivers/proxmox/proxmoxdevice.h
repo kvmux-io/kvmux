@@ -3,6 +3,7 @@
 
 #include "core/device.h"
 #include "core/rfb/rfbclient.h"
+#include "core/spice/spiceclient.h"
 
 
 class QNetworkAccessManager;
@@ -36,6 +37,11 @@ namespace kvmux {
 //   POST /api2/json/nodes/<node>/<qemu|lxc>/<vmid>/vncproxy (websocket=1)   -> port, ticket
 //   WS   .../vncwebsocket?port=..&vncticket=..            RFB in binary messages; the ticket is
 //                                                        the VNC password
+// The setting console "spice" takes the screen over SPICE in place of VNC, for a virtual machine
+// whose display is one of the SPICE kinds; that also carries the machine's sound:
+//   POST .../spiceproxy    -> host, tls-port, password, proxy, ca, host-subject
+// The connection then goes to the server's SPICE proxy (an HTTP proxy, port 3128), which is
+// asked for "host" and the port, and is encrypted with a certificate from the authority "ca".
 // The text console differs in two places: .../termproxy in place of .../vncproxy, which also
 // gives a user; and on the same WebSocket, after a first line "<user>:<ticket>" that the server
 // answers with "OK", the machine's output as it is, and from the client "0:<length>:<bytes>"
@@ -70,6 +76,7 @@ private:
 	bool replyOk(QNetworkReply *reply, const QString &what);
 	void findGuest();
 	void requestConsole();
+	void requestSpice(const QString &path);
 	void terminalMessage(const QByteArray &bytes);
 	void dropSocket(bool abort);
 	void fail(const QString &message);
@@ -77,6 +84,8 @@ private:
 	QNetworkAccessManager *m_network = nullptr;
 	QWebSocket *m_socket = nullptr;
 	RfbClient m_rfb;
+	SpiceClient m_spice;
+	bool m_spiceWanted = false; // the screen over SPICE, not VNC
 	bool m_videoWanted = false;
 	QList<PortInfo> m_guests; // when no vmid is set
 	QByteArray m_authCookie, m_csrfToken; // a login; empty with a token
