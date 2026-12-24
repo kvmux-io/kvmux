@@ -13,7 +13,7 @@ SessionManager::SessionManager(DeviceStore *store, SecretStore *secrets, QObject
 }
 
 void SessionManager::open(const QString &deviceId, const QString &portId, const QString &portName, Opened opened,
-	const std::optional<QString> &typedPassword)
+	const std::optional<QString> &typedPassword, const QVariantMap &portSettings)
 {
 	const QString key = portId.isEmpty() ? deviceId : deviceId + QLatin1Char('#') + portId;
 	if (Session *existing = m_sessions.value(key)) {
@@ -34,6 +34,8 @@ void SessionManager::open(const QString &deviceId, const QString &portId, const 
 		config->id = key;
 		config->name = QStringLiteral("%1 / %2").arg(config->name, portName.isEmpty() ? portId : portName);
 		config->extra.insert(driver->portField, portId);
+		for (auto it = portSettings.cbegin(); it != portSettings.cend(); ++it)
+			config->extra.insert(it.key(), it.value());
 	}
 	// Several may ask while the password is read: they all get the one session.
 	const bool first = !m_opening.contains(key);

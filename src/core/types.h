@@ -60,6 +60,7 @@ enum class Capability {
 	Audio = 1 << 9,        // the machine's sound can be heard here
 	Resize = 1 << 10,      // the machine's screen can be given another size while it is shown
 	StreamSettings = 1 << 11, // how the device compresses its video can be set (bit rate and the like)
+	Terminal = 1 << 12,    // a text console: characters in and out, and no pictures (see Terminal)
 };
 Q_DECLARE_FLAGS(Capabilities, Capability)
 Q_DECLARE_OPERATORS_FOR_FLAGS(Capabilities)
@@ -72,6 +73,9 @@ struct PortInfo {
 	QString detail;        // for a person: what it is, where it runs
 	bool active = false;   // the one this device shows
 	bool available = true; // false: it cannot be opened now (a guest that is stopped)
+	// Settings of the driver that go with this port when it is opened, beside the one that
+	// names it: a container's console is text, a virtual machine's a screen.
+	QVariantMap settings;
 };
 
 // One number that says how a device compresses its video: its bit rate, how many pictures a

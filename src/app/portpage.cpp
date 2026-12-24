@@ -107,6 +107,7 @@ void PortPage::showPorts()
 		item->setSizeHint(QSize(0, rowHeight));
 		item->setData(Qt::UserRole, port.id);
 		item->setData(Qt::UserRole + 1, port.name);
+		item->setData(Qt::UserRole + 2, port.settings);
 		if (!port.available) {
 			item->setFlags(item->flags() & ~(Qt::ItemIsEnabled | Qt::ItemIsSelectable));
 			item->setForeground(palette().brush(QPalette::Disabled, QPalette::Text));
@@ -170,6 +171,6 @@ bool PortPage::save()
 	const QListWidgetItem *item = m_list->currentItem();
 	if (!item || !(item->flags() & Qt::ItemIsEnabled))
 		return false;
-	emit chosen(item->data(Qt::UserRole).toString(), item->data(Qt::UserRole + 1).toString());
+	emit chosen(item->data(Qt::UserRole).toString(), item->data(Qt::UserRole + 1).toString(), item->data(Qt::UserRole + 2).toMap());
 	return true;
 }

@@ -63,7 +63,11 @@ void registerBuiltinDrivers()
 		[](const DeviceConfig &config, QObject *parent) -> Device * { return new ProxmoxDevice(config, parent); },
 		QStringLiteral("https://pve.example:8006"), QStringLiteral("root@pam"),
 		QStringLiteral("A login such as root@pam, or an API token: user@realm!token, with its secret as the password"),
-		{proxmoxGuest, proxmoxNode},
+		{proxmoxGuest, proxmoxNode,
+		 {QStringLiteral("console"), QStringLiteral("Console"),
+			QStringLiteral("A virtual machine has a text console only with a serial port, and a system that uses it"),
+			{{QString(), QStringLiteral("The screen; text for a container chosen from the list")}, {QStringLiteral("screen"), QStringLiteral("Always the screen")},
+			 {QStringLiteral("text"), QStringLiteral("Always text")}}}},
 		QStringLiteral("vmid")});
 	DriverRegistry::instance().add({QStringLiteral("vnc"), QStringLiteral("VNC server"),
 		[](const DeviceConfig &config, QObject *parent) -> Device * { return new VncDevice(config, parent); },

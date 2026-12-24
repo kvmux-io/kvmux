@@ -42,6 +42,7 @@
 #include "core/mcp/mcphttp.h"
 #include "core/recorder.h"
 #include "core/secretstore.h"
+#include "core/terminal/terminal.h"
 #include "core/tlstrust.h"
 #include "core/videofeed.h"
 
@@ -71,6 +72,36 @@ std::optional<DeviceConfig> findSaved(const DeviceStore &store, const QString &n
 	return std::nullopt;
 }
 
+// text: the input as typed on the command line, where \r is Enter, \n a line feed, \t a tab,
+// \e Escape, \xHH any byte and \\ a backslash.
+QByteArray unescaped(const QString &text)
+{
+	const QByteArray from = text.toUtf8();
+	QByteArray to;
+	for (qsizetype i = 0; i < from.size(); ++i) {
+		const char c = from.at(i);
+		if (c != '\\' || i + 1 >= from.size()) {
+			to.append(c);
+			continue;
+		}
+		const char next = from.at(++i);
+		if (next == 'r')
+			to.append('\r');
+		else if (next == 'n')
+			to.append('\n');
+		else if (next == 't')
+			to.append('\t');
+		else if (next == 'e')
+			to.append('\x1b');
+		else if (next == 'x' && i + 2 < from.size()) {
+			to.append(char(from.mid(i + 1, 2).toInt(nullptr, 16)));
+			i += 2;
+		} else
+			to.append(next);
+	}
+	return to;
+}
+
 // How many positional arguments a command takes, the command included. Negative: at least that
 // many. 0: no such command.
 int argumentCount(const QString &command)
@@ -81,7 +112,7 @@ int argumentCount(const QString &command)
 		return 2;
 	if (command == QLatin1String("tap"))
 		return -2;
-	if (command == QLatin1String("stream"))
+	if (command == QLatin1String("stream") || command == QLatin1String("text"))
 		return -1;
 	if (command == QLatin1String("media"))
 		return -1;
@@ -104,7 +135,7 @@ int main(int argc, char *argv[])
 	parser.setApplicationDescription(QStringLiteral("kvmux without windows."));
 	parser.addHelpOption();
 	parser.addPositionalArgument(QStringLiteral("command"),
-		QStringLiteral("devices | add | remove NAME | ports | media [insert NAME | share | eject | upload FILE | remove NAME] | actions | action NAME | snapshot | record | move X Y | click X Y | tap USAGE... | paste TEXT | stream [NAME VALUE] | latency | mcp | serve"));
+		QStringLiteral("devices | add | remove NAME | ports | media [insert NAME | share | eject | upload FILE | remove NAME] | actions | action NAME | snapshot | record | move X Y | click X Y | tap USAGE... | paste TEXT | text [INPUT] | stream [NAME VALUE] | latency | mcp | serve"));
 	addDeviceOptions(parser);
 	parser.addOptions({
 		{QStringLiteral("device"), QStringLiteral("A saved device, by name."), QStringLiteral("name")},
@@ -114,7 +145,9 @@ int main(int argc, char *argv[])
 		{QStringLiteral("seconds"), QStringLiteral("record: stop after this long (default: at Ctrl+C)."), QStringLiteral("s")},
 		{QStringLiteral("no-sound"), QStringLiteral("record: leave the machine's sound out (default: it is recorded when the device has it).")},
 		{QStringLiteral("quality"), QStringLiteral("record: standard, high or lossless, for pictures compressed here (default: standard). A KVM's own video is saved as it arrives, whatever this says."), QStringLiteral("name"), QStringLiteral("standard")},
-		{QStringLiteral("settle"), QStringLiteral("After an input command, wait this long before the picture (default: 800 ms)."), QStringLiteral("ms"), QStringLiteral("800")},
+		{QStringLiteral("settle"), QStringLiteral("After an input command, wait this long before the picture (default: 800 ms). text: print the screen when the console was quiet for this long."), QStringLiteral("ms"), QStringLiteral("800")},
+		{QStringLiteral("size"), QStringLiteral("text: the screen's size in characters (default: 80x24)."), QStringLiteral("COLSxROWS"), QStringLiteral("80x24")},
+		{QStringLiteral("history"), QStringLiteral("text: also print the lines that left the top of the screen.")},
 		{QStringLiteral("rounds"), QStringLiteral("latency: how many mouse moves to time (default: 20)."), QStringLiteral("n"), QStringLiteral("20")},
 		{QStringLiteral("frames"), QStringLiteral("snapshot: decode this many pictures before saving (default: 30)."), QStringLiteral("n"), QStringLiteral("30")},
 		{QStringLiteral("timeout"), QStringLiteral("Give up after this many seconds (default: 20)."), QStringLiteral("s"), QStringLiteral("20")},
@@ -420,12 +453,50 @@ int main(int argc, char *argv[])
 		QCoreApplication::exit(0);
 	};
 
+	// text: a text console's screen, as text. With INPUT: sent once the console is quiet (its
+	// prompt is there), and the screen is printed when it is quiet again.
+	const bool isText = command == QLatin1String("text");
+	Terminal *terminal = nullptr; // made with the device
+	QByteArray textInput = isText && arguments.size() > 1 ? unescaped(arguments.mid(1).join(QLatin1Char(' '))) : QByteArray();
+	QTimer textQuiet;
+	textQuiet.setSingleShot(true);
+	textQuiet.setInterval(qMax(50, settle));
+	QObject::connect(&textQuiet, &QTimer::timeout, &app, [&] {
+		if (!textInput.isEmpty()) {
+			terminal->send(textInput);
+			textInput.clear();
+			textQuiet.start();
+			return;
+		}
+		// Without the empty lines under the last one that has something.
+		QString screen = terminal->text(parser.isSet(QStringLiteral("history")) ? -terminal->keptLines() : 0, terminal->rows() - 1);
+		while (screen.endsWith(QLatin1Char('\n')))
+			screen.chop(1);
+		out << screen << Qt::endl;
+		QCoreApplication::exit(0);
+	});
+
 	const auto start = [&](const DeviceConfig &ready) {
 		device = DriverRegistry::instance().create(ready, &app);
 		if (!device) {
 			err << "No driver named " << ready.driver << Qt::endl;
 			QCoreApplication::exit(2);
 			return;
+		}
+		if (isText && !device->capabilities().testFlag(Capability::Terminal)) {
+			err << "This device is not a text console" << Qt::endl;
+			QCoreApplication::exit(1);
+			return;
+		}
+		if (device->capabilities().testFlag(Capability::Terminal)) {
+			terminal = new Terminal(device);
+			const QStringList size = parser.value(QStringLiteral("size")).toLower().split(QLatin1Char('x'));
+			terminal->resize(size.value(0).toInt(), size.value(1).toInt());
+			device->setTerminalSize(terminal->columns(), terminal->rows());
+			QObject::connect(device, &Device::terminalOutput, terminal, &Terminal::write);
+			QObject::connect(terminal, &Terminal::output, device, &Device::sendTerminalInput);
+			if (isText)
+				QObject::connect(device, &Device::terminalOutput, &textQuiet, [&] { textQuiet.start(); });
 		}
 		QObject::connect(device, &Device::certificateRejected, &app, [&](const QByteArray &sha256, const QString &details) {
 			if (!trust || sha256.isEmpty()) {
@@ -478,7 +549,9 @@ int main(int argc, char *argv[])
 					err << recordError << Qt::endl;
 					QCoreApplication::exit(2);
 				}
-			} else if (state == Device::State::Connected && !isSnapshot && !isLatency)
+			} else if (state == Device::State::Connected && isText)
+				textQuiet.start();
+			else if (state == Device::State::Connected && !isSnapshot && !isLatency)
 				sendInput();
 		});
 		QObject::connect(device, &Device::streamSettingsChanged, &app, [&] { if (isStream) onStream(); });

@@ -338,7 +338,7 @@ void McpServer::withSession(const QJsonObject &arguments, bool needPicture, bool
 		if (!port.isEmpty())
 			then(nullptr, QStringLiteral("%1 has one computer behind it: leave port out.").arg(found->name));
 		else
-			openSession(id, {}, {}, arguments, needPicture, needControl, then);
+			openSession(id, PortInfo(), arguments, needPicture, needControl, then);
 		return;
 	}
 	if (port.isEmpty()) {
@@ -348,7 +348,7 @@ void McpServer::withSession(const QJsonObject &arguments, bool needPicture, bool
 	// The device itself knows its machines: ask it, without a window, then open the one named.
 	QJsonObject quiet = arguments;
 	quiet.insert(QStringLiteral("view"), false);
-	openSession(id, {}, {}, quiet, false, false, [this, id, port, arguments, needPicture, needControl, then](Session *base, const QString &error) {
+	openSession(id, PortInfo(), quiet, false, false, [this, id, port, arguments, needPicture, needControl, then](Session *base, const QString &error) {
 		if (!base) {
 			then(nullptr, error);
 			return;
@@ -365,16 +365,16 @@ void McpServer::withSession(const QJsonObject &arguments, bool needPicture, bool
 		else if (!chosen.available)
 			then(nullptr, QStringLiteral("%1 cannot be opened now: %2").arg(chosen.name, chosen.detail));
 		else
-			openSession(id, chosen.id, chosen.name, arguments, needPicture, needControl, then);
+			openSession(id, chosen, arguments, needPicture, needControl, then);
 	});
 }
 
-void McpServer::openSession(const QString &deviceId, const QString &portId, const QString &portName, const QJsonObject &arguments,
+void McpServer::openSession(const QString &deviceId, const PortInfo &port, const QJsonObject &arguments,
 	bool needPicture, bool needControl, WithSession then)
 {
 	const bool view = arguments.contains(QLatin1String("view")) ? arguments.value(QLatin1String("view")).toBool() : m_viewByDefault;
 	const bool viewAsked = arguments.contains(QLatin1String("view"));
-	m_sessions->open(deviceId, portId, portName, [this, needPicture, needControl, view, viewAsked, then](Session *session, const QString &error) {
+	m_sessions->open(deviceId, port, [this, needPicture, needControl, view, viewAsked, then](Session *session, const QString &error) {
 		if (!session) {
 			then(nullptr, error);
 			return;
@@ -582,7 +582,7 @@ void McpServer::call(const QString &tool, const QJsonObject &arguments, Done don
 		const QString name = arguments.value(QLatin1String("device")).toString();
 		for (const DeviceConfig &config : m_sessions->store()->devices()) {
 			if (config.name.compare(name, Qt::CaseInsensitive) == 0 || config.id == name) {
-				openSession(config.id, {}, {}, quiet, false, false, [this, done](Session *session, const QString &error) {
+				openSession(config.id, PortInfo(), quiet, false, false, [this, done](Session *session, const QString &error) {
 					if (session)
 						listPorts(session, done);
 					else

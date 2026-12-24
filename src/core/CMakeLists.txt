@@ -22,6 +22,7 @@ qt_add_library(kvmux_core STATIC
 	tlstrust.h tlstrust.cpp
 	rfb/rfbclient.h rfb/rfbclient.cpp
 	rfb/rfbh264.h rfb/rfbh264.cpp
+	terminal/terminal.h terminal/terminal.cpp
 	rfb/applelogin.h rfb/applelogin.cpp
 	drivers/glkvm/glkvmdevice.h drivers/glkvm/glkvmdevice.cpp
 	drivers/proxmox/proxmoxdevice.h drivers/proxmox/proxmoxdevice.cpp
@@ -47,4 +48,4 @@ if(KVMUX_ZLIB_INCLUDE)
 endif()
 target_link_libraries(kvmux_core
 	PUBLIC Qt6::Core Qt6::Gui Qt6::Network Qt6::WebSockets
-	PRIVATE kvmux::ffmpeg kvmux::keychain kvmux::zlib)
+	PRIVATE kvmux::ffmpeg kvmux::keychain kvmux::zlib kvmux::vterm)

@@ -9,6 +9,7 @@
 #include <QLoggingCategory>
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
+#include <QTimer>
 #include <QUrlQuery>
 #include <QWebSocket>
 #include <QWebSocketHandshakeOptions>
@@ -18,8 +19,16 @@ Q_LOGGING_CATEGORY(lcProxmox, "kvmux.proxmox")
 namespace kvmux {
 
 ProxmoxDevice::ProxmoxDevice(const DeviceConfig &config, QObject *parent)
-	: Device(config, parent), m_network(new QNetworkAccessManager(this))
+	: Device(config, parent), m_network(new QNetworkAccessManager(this)),
+	  m_text(config.extra.value(QStringLiteral("console")).toString().trimmed().toLower() == QLatin1String("text")),
+	  m_keepAlive(new QTimer(this))
 {
+	// The server ends a text console that says nothing for a while.
+	m_keepAlive->setInterval(30000);
+	connect(m_keepAlive, &QTimer::timeout, this, [this] {
+		if (m_socket && m_textReady)
+			m_socket->sendBinaryMessage(QByteArrayLiteral("2"));
+	});
 	m_rfb.setSettleTime(0); // QEMU sends a change whole
 	m_rfb.setH264Allowed(false); // a console is mostly small text, which must stay exact
 	connect(&m_rfb, &RfbClient::sendBytes, this, [this](const QByteArray &bytes) {
@@ -42,6 +51,8 @@ ProxmoxDevice::~ProxmoxDevice()
 
 Capabilities ProxmoxDevice::capabilities() const
 {
+	if (m_text)
+		return Capability::Terminal | Capability::PasteText;
 	return Capability::Video | Capability::Keyboard | Capability::MouseAbsolute | Capability::PasteText;
 }
 
@@ -115,6 +126,8 @@ void ProxmoxDevice::fail(const QString &message)
 void ProxmoxDevice::dropSocket(bool abort)
 {
 	m_rfb.stopTyping();
+	m_keepAlive->stop();
+	m_textReady = false;
 	if (!m_socket)
 		return;
 	m_socket->disconnect(this);
@@ -188,6 +201,10 @@ void ProxmoxDevice::findGuest()
 					port.name = port.id;
 				port.detail = tr("%1 %2 on %3, %4").arg(container ? tr("Container") : tr("VM"), port.id,
 					guest.value(QLatin1String("node")).toString(), status);
+				// A container's console is text, as in the web interface, unless the device
+				// says which console it wants.
+				if (container && config().extra.value(QStringLiteral("console")).toString().trimmed().isEmpty())
+					port.settings.insert(QStringLiteral("console"), QStringLiteral("text"));
 				port.available = status != QLatin1String("stopped");
 				m_guests.append(port);
 			}
@@ -222,11 +239,12 @@ void ProxmoxDevice::requestConsole()
 {
 	setState(State::Connecting, tr("Opening the console"));
 	const QString path = QStringLiteral("/nodes/%1/%2/%3").arg(m_node, m_kind, config().extra.value(QStringLiteral("vmid")).toString().trimmed());
-	QNetworkRequest request = apiRequest(path + QStringLiteral("/vncproxy"));
+	QNetworkRequest request = apiRequest(path + (m_text ? QStringLiteral("/termproxy") : QStringLiteral("/vncproxy")));
 	request.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/x-www-form-urlencoded"));
-	QNetworkReply *reply = watch(m_network->post(request, QByteArrayLiteral("websocket=1")));
+	QNetworkReply *reply = watch(m_network->post(request, m_text ? QByteArray() : QByteArrayLiteral("websocket=1")));
 	connect(reply, &QNetworkReply::finished, this, [this, reply, path] {
-		if (!replyOk(reply, tr("The console could not be opened")))
+		if (!replyOk(reply, m_text && m_kind == QLatin1String("qemu")
+				? tr("The text console could not be opened (a virtual machine needs a serial port for it)") : tr("The console could not be opened")))
 			return;
 		const QJsonObject data = QJsonDocument::fromJson(reply->readAll()).object().value(QLatin1String("data")).toObject();
 		const QString ticket = data.value(QLatin1String("ticket")).toString();
@@ -245,8 +263,17 @@ void ProxmoxDevice::requestConsole()
 		connect(m_socket, &QWebSocket::errorOccurred, this, [this](QAbstractSocket::SocketError) {
 			fail(tr("Console: %1").arg(m_socket->errorString()));
 		});
-		connect(m_socket, &QWebSocket::connected, this, [this, ticket] { m_rfb.start(ticket); });
-		connect(m_socket, &QWebSocket::binaryMessageReceived, &m_rfb, &RfbClient::receive);
+		if (m_text) {
+			const QString user = data.value(QLatin1String("user")).toString();
+			connect(m_socket, &QWebSocket::connected, this, [this, user, ticket] {
+				m_socket->sendBinaryMessage(user.toUtf8() + ':' + ticket.toUtf8() + '\n');
+			});
+			connect(m_socket, &QWebSocket::binaryMessageReceived, this, &ProxmoxDevice::terminalMessage);
+			connect(m_socket, &QWebSocket::textMessageReceived, this, [this](const QString &text) { terminalMessage(text.toUtf8()); });
+		} else {
+			connect(m_socket, &QWebSocket::connected, this, [this, ticket] { m_rfb.start(ticket); });
+			connect(m_socket, &QWebSocket::binaryMessageReceived, &m_rfb, &RfbClient::receive);
+		}
 		connect(m_socket, &QWebSocket::disconnected, this, [this] {
 			if (state() == State::Connected || state() == State::Connecting)
 				fail(tr("The server closed the console"));
@@ -257,6 +284,38 @@ void ProxmoxDevice::requestConsole()
 		options.setSubprotocols({QStringLiteral("binary")});
 		m_socket->open(apiRequest(path + query, true), options);
 	});
+}
+
+void ProxmoxDevice::terminalMessage(const QByteArray &bytes)
+{
+	if (m_textReady) {
+		emit terminalOutput(bytes);
+		return;
+	}
+	if (!bytes.startsWith("OK")) {
+		fail(tr("The server refused the console ticket"));
+		return;
+	}
+	m_textReady = true;
+	m_keepAlive->start();
+	setState(State::Connected);
+	setTerminalSize(m_columns, m_rows);
+	if (bytes.size() > 2)
+		emit terminalOutput(bytes.mid(2));
+}
+
+void ProxmoxDevice::sendTerminalInput(const QByteArray &bytes)
+{
+	if (m_socket && m_textReady && !bytes.isEmpty())
+		m_socket->sendBinaryMessage("0:" + QByteArray::number(bytes.size()) + ':' + bytes);
+}
+
+void ProxmoxDevice::setTerminalSize(int columns, int rows)
+{
+	m_columns = columns;
+	m_rows = rows;
+	if (m_socket && m_textReady)
+		m_socket->sendBinaryMessage("1:" + QByteArray::number(columns) + ':' + QByteArray::number(rows) + ':');
 }
 
 void ProxmoxDevice::close()
@@ -302,6 +361,10 @@ void ProxmoxDevice::sendMouseWheel(int dx, int dy)
 // A guest with another layout gets other characters for some of them.
 void ProxmoxDevice::pasteText(const QString &text)
 {
+	if (m_text) {
+		sendTerminalInput(text.toUtf8());
+		return;
+	}
 	m_rfb.typeText(text);
 }
 

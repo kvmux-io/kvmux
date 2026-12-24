@@ -19,7 +19,8 @@ class FullScreenBar : public QWidget {
 	Q_OBJECT
 public:
 	// menus: the window's own, in the order of its menu bar.
-	explicit FullScreenBar(const QString &title, const QList<QMenu *> &menus, QWidget *owner);
+	// withPane: the window has a pane at its side, and the bar a button for it.
+	explicit FullScreenBar(const QString &title, const QList<QMenu *> &menus, QWidget *owner, bool withPane = true);
 
 	// Which edge of the screen: Qt::TopEdge (default), BottomEdge, LeftEdge or RightEdge.
 	void setEdge(Qt::Edge edge);

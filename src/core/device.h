@@ -76,6 +76,14 @@ public:
 	virtual void pasteText(const QString &text);
 	virtual void selectPort(const QString &portId);
 
+	// A text console (Capability::Terminal): what a person types goes in as bytes, as a
+	// terminal sends them, and what the machine prints comes in terminalOutput(), escape
+	// sequences and all. A Terminal turns the one into a screen and keys into the other.
+	virtual void sendTerminalInput(const QByteArray &bytes);
+	// How many characters the screen that shows it holds; the machine's programs lay their
+	// output out for it.
+	virtual void setTerminalSize(int columns, int rows);
+
 	// Clipboard sharing (Capability::Clipboard). A front end tells the device what this
 	// computer's clipboard holds; the machine gets it when something is pasted there. What is
 	// copied on the machine comes in clipboardTextReceived(). The device's own settings say
@@ -119,6 +127,7 @@ signals:
 	void videoFrame(const kvmux::VideoFrame &frame);
 	void videoReset(); // the stream starts anew (a new resolution, a new source)
 	void audioChunk(const kvmux::AudioChunk &chunk);
+	void terminalOutput(const QByteArray &bytes);
 	void portsChanged();
 	void clipboardTextReceived(const QString &text);
 	void clipboardImageReceived(const QImage &image);

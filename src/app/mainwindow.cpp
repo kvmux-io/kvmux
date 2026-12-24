@@ -587,7 +587,7 @@ void MainWindow::removeConfirmed(const QString &id)
 		return;
 	const QStringList open = m_windows.keys(); // the device's own window, and those on its ports
 	for (const QString &sessionId : open) {
-		SessionWindow *window = m_windows.value(sessionId);
+		SessionWindowBase *window = m_windows.value(sessionId);
 		if (window && SessionManager::deviceIdOf(sessionId) == config->id)
 			window->close();
 	}
@@ -601,7 +601,7 @@ void MainWindow::connectDevice()
 	const auto config = m_store.device(selectedId());
 	if (!config)
 		return;
-	if (SessionWindow *window = m_windows.value(config->id)) {
+	if (SessionWindowBase *window = m_windows.value(config->id)) {
 		// Already open: bring it forward, and try again if it had failed.
 		window->showNormal();
 		window->raise();
@@ -671,7 +671,7 @@ void MainWindow::openPortPage(const DeviceConfig &config, const QString &passwor
 			m_store.save(*saved);
 		}
 	});
-	connect(page, &PortPage::chosen, this, [this, id, password](const QString &portId, const QString &portName) {
+	connect(page, &PortPage::chosen, this, [this, id, password](const QString &portId, const QString &portName, const QVariantMap &settings) {
 		closePages();
 		m_manager.open(id, portId, portName, [this, id](Session *session, const QString &error) {
 			if (session) {
@@ -680,21 +680,21 @@ void MainWindow::openPortPage(const DeviceConfig &config, const QString &passwor
 			} else {
 				NoticeBar::warn(this, error);
 			}
-		}, password);
+		}, password, settings);
 	});
 }
 
 // A window on a session: the person's own, or one an agent asked to be shown.
 void MainWindow::showSession(Session *session)
 {
-	if (SessionWindow *open = m_windows.value(session->id())) {
+	if (SessionWindowBase *open = m_windows.value(session->id())) {
 		open->showNormal();
 		open->raise();
 		return;
 	}
-	auto *window = new SessionWindow(session); // its own window; deletes itself when closed
+	SessionWindowBase *window = openSessionWindow(session);
 	m_windows.insert(session->id(), window);
-	connect(window, &SessionWindow::configChanged, this, [this](const DeviceConfig &changed) {
+	connect(window, &SessionWindowBase::configChanged, this, [this](const DeviceConfig &changed) {
 		const QString id = SessionManager::deviceIdOf(changed.id);
 		if (id == changed.id) {
 			m_store.save(changed);
@@ -705,13 +705,13 @@ void MainWindow::showSession(Session *session)
 		}
 	});
 	// A password typed after a refused login, to keep.
-	connect(window, &SessionWindow::passwordToRemember, this, [this](const QString &sessionId, const QString &password) {
+	connect(window, &SessionWindowBase::passwordToRemember, this, [this](const QString &sessionId, const QString &password) {
 		const QString id = SessionManager::deviceIdOf(sessionId);
 		if (const auto saved = m_store.device(id))
 			storePassword(id, saved->name, password);
 	});
 	// A setting of the device that is changed in its window (the remote screen follows the window).
-	connect(window, &SessionWindow::deviceSettingChanged, this, [this](const QString &sessionId, const QString &key, const QString &value) {
+	connect(window, &SessionWindowBase::deviceSettingChanged, this, [this](const QString &sessionId, const QString &key, const QString &value) {
 		auto saved = m_store.device(SessionManager::deviceIdOf(sessionId));
 		if (!saved)
 			return;

@@ -22,7 +22,7 @@ class QStackedWidget;
 class QPushButton;
 class QToolButton;
 class QSystemTrayIcon;
-class SessionWindow;
+class SessionWindowBase;
 
 // The device list: add, edit, remove, and open a window on each. Several can be open at once.
 // It also holds what agents connect to: the sessions, and the MCP server when it is switched on.
@@ -88,5 +88,5 @@ private:
 	QLabel *m_agentStatus = nullptr;
 	QToolButton *m_appearance = nullptr; // dark, light or as the system: a click goes to the next
 	QSystemTrayIcon *m_tray = nullptr; // null where the system has no tray
-	QHash<QString, QPointer<SessionWindow>> m_windows;
+	QHash<QString, QPointer<SessionWindowBase>> m_windows;
 };

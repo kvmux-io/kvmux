@@ -1,12 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
 
-#include "core/device.h"
-#include "core/session.h"
+#include "sessionwindowbase.h"
 
 #include <QElapsedTimer>
 #include <QHash>
-#include <QMainWindow>
 #include <QPointer>
 #include <QTimer>
 
@@ -26,23 +24,13 @@ class VideoView;
 // One window on one session: the device's picture, the person's keyboard and mouse, and the menu
 // around them. When an agent uses the session too, the window shows who has control: while it
 // is the agent, the person only watches, and a banner offers to take control.
-class SessionWindow : public QMainWindow {
+class SessionWindow : public SessionWindowBase {
 	Q_OBJECT
 public:
 	explicit SessionWindow(kvmux::Session *session, QWidget *parent = nullptr);
 	~SessionWindow() override;
 
-signals:
-	// The person changed something worth keeping (so far: trusted a certificate).
-	void configChanged(const kvmux::DeviceConfig &config);
-	void stateChanged();
-	// The person typed a password after a refused login and wants it kept.
-	void passwordToRemember(const QString &sessionId, const QString &password);
-	// A setting of the device itself (DeviceConfig::extra) was changed in this window.
-	void deviceSettingChanged(const QString &sessionId, const QString &key, const QString &value);
-
-public:
-	kvmux::Device *device() const { return m_device; }
+	kvmux::Device *device() const override { return m_device; }
 
 private:
 	void buildMenus();

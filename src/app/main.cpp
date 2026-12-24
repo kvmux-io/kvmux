@@ -57,7 +57,7 @@ int main(int argc, char *argv[])
 
 	auto *session = new Session(device, &app);
 	QObject::connect(session, &Session::unused, session, &QObject::deleteLater);
-	auto *window = new SessionWindow(session); // deletes itself when closed
+	SessionWindowBase *window = openSessionWindow(session);
 	window->show();
 	return app.exec();
 }

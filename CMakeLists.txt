@@ -36,6 +36,7 @@ include(cmake/QtKeychain.cmake)
 include(cmake/FreeRDP.cmake)
 include(cmake/WebRTC.cmake)
 include(cmake/Zlib.cmake)
+include(cmake/Vterm.cmake)
 include(cmake/WindowsResources.cmake)
 
 if(MSVC)

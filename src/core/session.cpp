@@ -6,6 +6,13 @@ namespace kvmux {
 Session::Session(Device *device, QObject *parent) : QObject(parent), m_device(device), m_feed(device), m_recorder(device, &m_feed)
 {
 	device->setParent(this);
+	if (device->capabilities().testFlag(Capability::Terminal)) {
+		m_terminal = new Terminal(this);
+		connect(device, &Device::terminalOutput, m_terminal, &Terminal::write);
+		connect(m_terminal, &Terminal::output, device, &Device::sendTerminalInput);
+		connect(m_terminal, &Terminal::sizeChanged, device, &Device::setTerminalSize);
+		device->setTerminalSize(m_terminal->columns(), m_terminal->rows());
+	}
 	device->startVideo();
 	device->open();
 }

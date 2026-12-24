@@ -32,12 +32,17 @@ public:
 	// The answer comes later, on this thread; with a null session, error says why. The caller
 	// attaches itself (person or agent) in the answer, or the session closes again.
 	using Opened = std::function<void(Session *session, const QString &error)>;
-	void open(const QString &deviceId, Opened opened) { open(deviceId, {}, {}, std::move(opened)); }
+	void open(const QString &deviceId, Opened opened) { open(deviceId, QString(), QString(), std::move(opened)); }
 	// The same for one port of a saved device. portName is for people: it goes into the
 	// session's name.
 	// typedPassword: one a person just entered, used in place of the saved one.
+	// portSettings: the port's own (PortInfo::settings).
 	void open(const QString &deviceId, const QString &portId, const QString &portName, Opened opened,
-		const std::optional<QString> &typedPassword = {});
+		const std::optional<QString> &typedPassword = {}, const QVariantMap &portSettings = {});
+	void open(const QString &deviceId, const PortInfo &port, Opened opened, const std::optional<QString> &typedPassword = {})
+	{
+		open(deviceId, port.id, port.name, std::move(opened), typedPassword, port.settings);
+	}
 
 	// The saved device a session id belongs to: the id itself, or the part before the port.
 	static QString deviceIdOf(const QString &sessionId) { return sessionId.section(QLatin1Char('#'), 0, 0); }

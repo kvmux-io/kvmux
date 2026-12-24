@@ -7,7 +7,10 @@ qt_add_executable(kvmux WIN32 MACOSX_BUNDLE
 	passwordprompt.h passwordprompt.cpp
 	clitool.h clitool.cpp
 	certificateprompt.h certificateprompt.cpp
+	sessionwindowbase.h
 	sessionwindow.h sessionwindow.cpp
+	terminalwindow.h terminalwindow.cpp
+	terminalview.h terminalview.cpp
 	videoview.h videoview.cpp
 	audioplayer.h audioplayer.cpp
 	controlbanner.h controlbanner.cpp

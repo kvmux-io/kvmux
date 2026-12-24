@@ -24,7 +24,8 @@ public:
 	~PortPage() override;
 
 signals:
-	void chosen(const QString &portId, const QString &portName);
+	// settings: what goes with the machine (PortInfo::settings).
+	void chosen(const QString &portId, const QString &portName, const QVariantMap &settings);
 	// The person trusted a certificate here: save it with the device.
 	void certificateTrusted(const QByteArray &sha256);
 

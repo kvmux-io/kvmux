@@ -74,7 +74,7 @@ QIcon barIcon(const QString &name, const QColor &colour, qreal ratio)
 
 } // namespace
 
-FullScreenBar::FullScreenBar(const QString &title, const QList<QMenu *> &menus, QWidget *owner)
+FullScreenBar::FullScreenBar(const QString &title, const QList<QMenu *> &menus, QWidget *owner, bool withPane)
 	: QWidget(owner, Qt::Tool | Qt::FramelessWindowHint | Qt::WindowStaysOnTopHint | Qt::WindowDoesNotAcceptFocus),
 	  m_owner(owner)
 {
@@ -105,10 +105,12 @@ FullScreenBar::FullScreenBar(const QString &title, const QList<QMenu *> &menus, 
 		QToolButton *made = button(menu->title(), menu->objectName());
 		connect(made, &QToolButton::clicked, this, [this, made, menu] { showMenu(made, menu); });
 	}
-	QToolButton *pane = button(tr("Panel"), QStringLiteral("pane"));
-	pane->setObjectName(QStringLiteral("barPane"));
-	pane->setToolTip(tr("Virtual media, stream settings, recording"));
-	connect(pane, &QToolButton::clicked, this, &FullScreenBar::paneRequested);
+	if (withPane) {
+		QToolButton *pane = button(tr("Panel"), QStringLiteral("pane"));
+		pane->setObjectName(QStringLiteral("barPane"));
+		pane->setToolTip(tr("Virtual media, stream settings, recording"));
+		connect(pane, &QToolButton::clicked, this, &FullScreenBar::paneRequested);
+	}
 	QToolButton *exit = button(tr("Exit Full Screen"), QStringLiteral("exit"));
 	exit->setObjectName(QStringLiteral("barExit"));
 	connect(exit, &QToolButton::clicked, this, &FullScreenBar::exitFullScreenRequested);

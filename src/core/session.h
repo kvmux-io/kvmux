@@ -3,6 +3,7 @@
 
 #include "core/device.h"
 #include "core/recorder.h"
+#include "core/terminal/terminal.h"
 #include "core/videofeed.h"
 
 #include <QObject>
@@ -29,6 +30,9 @@ public:
 	VideoFeed *feed() { return &m_feed; }
 	// Records what the device shows, for whoever uses the session.
 	Recorder *recorder() { return &m_recorder; }
+	// The screen of a text console (Capability::Terminal), shared like the pictures: what a
+	// person sees in a window is what an agent reads. Null for a device with pictures.
+	Terminal *terminal() const { return m_terminal; }
 	QString id() const { return m_device->config().id; }
 
 	Control control() const { return m_control; }
@@ -54,6 +58,7 @@ private:
 	Device *m_device = nullptr;
 	VideoFeed m_feed;
 	Recorder m_recorder;
+	Terminal *m_terminal = nullptr;
 	Control m_control = Control::Person;
 	bool m_person = false;
 	bool m_agent = false;

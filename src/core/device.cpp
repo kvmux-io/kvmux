@@ -37,6 +37,8 @@ void Device::releaseAudio()
 void Device::sendMouseButton(MouseButton, bool) {}
 void Device::sendMouseWheel(int, int) {}
 void Device::pasteText(const QString &) {}
+void Device::sendTerminalInput(const QByteArray &) {}
+void Device::setTerminalSize(int, int) {}
 void Device::selectPort(const QString &) {}
 void Device::setClipboardText(const QString &) {}
 void Device::setClipboardImage(const QImage &) {}

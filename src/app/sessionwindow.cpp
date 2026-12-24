@@ -10,6 +10,7 @@
 #include "mediapanel.h"
 #include "sidepane.h"
 #include "streampanel.h"
+#include "terminalwindow.h"
 
 #include "controlbanner.h"
 #include "fullscreenbar.h"
@@ -43,8 +44,15 @@
 
 using namespace kvmux;
 
+SessionWindowBase *openSessionWindow(Session *session)
+{
+	if (session->terminal())
+		return new TerminalWindow(session);
+	return new SessionWindow(session);
+}
+
 SessionWindow::SessionWindow(Session *session, QWidget *parent)
-	: QMainWindow(parent), m_session(session), m_device(session->device()), m_feed(session->feed())
+	: SessionWindowBase(parent), m_session(session), m_device(session->device()), m_feed(session->feed())
 {
 	Device *device = m_device;
 	setAttribute(Qt::WA_DeleteOnClose);
@@ -132,7 +140,7 @@ SessionWindow::SessionWindow(Session *session, QWidget *parent)
 	m_feed->setKeepOnGpu(qEnvironmentVariable("KVMUX_ZEROCOPY") != QLatin1String("0"));
 	connect(m_view->surface(), &VideoSurface::gpuPicturesUnusable, this, [this] { m_feed->setKeepOnGpu(false); });
 	connect(device, &Device::stateChanged, this, &SessionWindow::updateStatus);
-	connect(device, &Device::stateChanged, this, &SessionWindow::stateChanged);
+	connect(device, &Device::stateChanged, this, &SessionWindowBase::stateChanged);
 	// The kind of mouse is a setting of the device, and a new connection starts with the usual.
 	connect(device, &Device::stateChanged, this, [this](Device::State state) {
 		if (state == Device::State::Connected && m_relativeMouse && m_relativeMouse->isChecked())
@@ -276,7 +284,7 @@ bool SessionWindow::eventFilter(QObject *watched, QEvent *event)
 		if (m_matchWindow && m_matchWindow->isChecked())
 			m_screenSizeTimer.start(); // again with each step of a drag: it fires once the drag rests
 	}
-	return QMainWindow::eventFilter(watched, event);
+	return SessionWindowBase::eventFilter(watched, event);
 }
 
 void SessionWindow::buildMenus()
