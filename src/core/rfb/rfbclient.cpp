@@ -28,6 +28,7 @@ enum : qint32 {
 	EncodingHextile = 5,
 	EncodingTight = 7,
 	EncodingZrle = 16,
+	EncodingH264 = 50,
 	EncodingCursor = -239,
 	EncodingDesktopSize = -223,
 	EncodingLastRect = -224,
@@ -128,6 +129,7 @@ void RfbClient::start(const QString &password, const QString &user, bool allowTl
 	for (auto &stream : m_tight)
 		stream.reset();
 	m_continuous = false;
+	m_h264.reset();
 	m_state = State::Version;
 }
 
@@ -447,12 +449,16 @@ bool RfbClient::step()
 
 		// In the order of preference. No JPEG quality is named, so Tight stays exact: a console's
 		// small text must not smear.
-		const qint32 encodings[] = {EncodingTight, EncodingZrle, EncodingHextile, EncodingCopyRect, EncodingRaw, EncodingDesktopSize,
-									EncodingLastRect, EncodingCursor, EncodingQemuExtendedKey, EncodingFence, EncodingContinuousUpdates};
+		// H.264 is not exact, but a server that has it moves a whole screen smoothly with it;
+		// setH264Allowed() leaves it out.
+		QList<qint32> encodings = {EncodingTight, EncodingZrle, EncodingHextile, EncodingCopyRect, EncodingRaw, EncodingDesktopSize,
+								   EncodingLastRect, EncodingCursor, EncodingQemuExtendedKey, EncodingFence, EncodingContinuousUpdates};
+		if (m_h264Allowed)
+			encodings.prepend(EncodingH264);
 		QByteArray set;
 		set.append(char(2)).append(char(0));
-		put16(set, quint16(std::size(encodings)));
-		for (qint32 encoding : encodings)
+		put16(set, quint16(encodings.size()));
+		for (qint32 encoding : std::as_const(encodings))
 			put32(set, quint32(encoding));
 		write(set);
 
@@ -590,11 +596,12 @@ bool RfbClient::step()
 		case EncodingHextile:
 		case EncodingTight:
 		case EncodingZrle:
+		case EncodingH264:
 			if (m_x + m_w > m_image.width() || m_y + m_h > m_image.height()) {
 				fail(tr("The server sent a rectangle outside the screen"));
 				return false;
 			}
-			if ((m_w == 0 || m_h == 0) && m_encoding != EncodingZrle && m_encoding != EncodingTight) { // those two have bytes to read
+			if ((m_w == 0 || m_h == 0) && m_encoding != EncodingZrle && m_encoding != EncodingTight && m_encoding != EncodingH264) { // those three have bytes to read
 				rectDone();
 				return true;
 			}
@@ -665,7 +672,30 @@ bool RfbClient::readRect()
 		return readZrle();
 	if (m_encoding == EncodingTight)
 		return readTight();
+	if (m_encoding == EncodingH264)
+		return readH264();
 	return readHextile();
+}
+
+bool RfbClient::readH264()
+{
+	// The data's length, flags (RfbH264::Flag), then the data: pictures of this rectangle's
+	// own stream.
+	if (available() < 8)
+		return false;
+	const quint32 length = be32(at(0)), flags = be32(at(4));
+	if (length > 64u * 1024 * 1024) {
+		fail(tr("The server sent a broken picture"));
+		return false;
+	}
+	if (available() < 8 + qsizetype(length))
+		return false;
+	const QByteArray data(reinterpret_cast<const char *>(at(8)), qsizetype(length));
+	m_position += 8 + qsizetype(length);
+	if (!(m_w == 0 || m_h == 0) || flags)
+		m_h264.decode(QRect(m_x, m_y, m_w, m_h), flags, data, &m_image);
+	rectDone();
+	return true;
 }
 
 // ZRLE: the rectangle's bytes, compressed with zlib, in one stream that runs through the whole

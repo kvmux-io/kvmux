@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
 
+#include "core/rfb/rfbh264.h"
 #include "core/types.h"
 
 #include <QByteArray>
@@ -24,8 +25,9 @@ namespace kvmux {
 // macOS Screen Sharing (see applelogin.h), and, where the transport can
 // switch to TLS, VeNCrypt with a server certificate (its X509 kinds: none, VNC authentication,
 // or user name and password). VeNCrypt's anonymous TLS kinds are not used: the TLS libraries of
-// Windows and macOS do not have them. The encodings ZRLE (which is
-// compressed, so the one for a slow network), Hextile, CopyRect and Raw, a framebuffer that changes its size, and the pointer's shape apart from the
+// Windows and macOS do not have them. The encodings Open H.264 (video,
+// from the servers that have it), Tight, ZRLE (both
+// compressed, so the ones for a slow network), Hextile, CopyRect and Raw, a framebuffer that changes its size, and the pointer's shape apart from the
 // picture. With a QEMU server, keys go as scancodes
 // (its "extended key event"), so the machine's own keyboard layout applies; with others, as the
 // keysyms of a US keyboard.
@@ -45,6 +47,11 @@ public:
 	// that a change sent in pieces shows whole. 0: every update is shown at once.
 	void setSettleTime(int milliseconds);
 	int settleTime() const { return m_settle; }
+	// Whether to take H.264 video from a server that has it (the "Open H.264" encoding), in
+	// place of exact pictures. Before start(). On unless set.
+	void setH264Allowed(bool allowed) { m_h264Allowed = allowed; }
+	// The server sent H.264 on this connection.
+	bool h264Used() const { return m_h264.used(); }
 
 	QSize size() const { return m_image.size(); }
 	bool isReady() const { return m_state == State::Message || m_state == State::RectHeader || m_state == State::RectData; }
@@ -90,6 +97,7 @@ private:
 	bool readHextile();
 	bool readZrle();
 	bool readTight();
+	bool readH264();
 	void answerFence(quint32 flags, const QByteArray &payload);
 	void enableContinuousUpdates();
 	bool drawZrle(const QByteArray &data);
@@ -135,6 +143,8 @@ private:
 	std::unique_ptr<Inflater> m_inflater; // ZRLE: one compressed stream for the whole connection
 	std::unique_ptr<Inflater> m_tight[4]; // Tight: four of them, named by each rectangle
 	bool m_continuous = false;     // the server sends updates unasked (continuous updates)
+	RfbH264 m_h264;
+	bool m_h264Allowed = true;
 
 	int m_pointerX = 0, m_pointerY = 0;
 	quint8 m_buttons = 0;

@@ -68,7 +68,11 @@ void registerBuiltinDrivers()
 	DriverRegistry::instance().add({QStringLiteral("vnc"), QStringLiteral("VNC server"),
 		[](const DeviceConfig &config, QObject *parent) -> Device * { return new VncDevice(config, parent); },
 		QStringLiteral("vnc://pc.example:5900"), QString(),
-		QStringLiteral("Not needed for a VNC password alone. A Mac wants the name of one of its accounts, and that account's password"), {}, {}, true});
+		QStringLiteral("Not needed for a VNC password alone. A Mac wants the name of one of its accounts, and that account's password"),
+		{{QStringLiteral("video"), QStringLiteral("Pictures"),
+			QStringLiteral("Few servers have H.264 video; with the others the pictures are exact either way"),
+			{{QString(), QStringLiteral("H.264 video, where the server has it")}, {QStringLiteral("exact"), QStringLiteral("Always exact")}}}},
+		{}, true});
 #ifdef KVMUX_HAVE_RDP
 	DriverRegistry::instance().add({QStringLiteral("rdp"), QStringLiteral("Windows Remote Desktop (RDP)"),
 		[](const DeviceConfig &config, QObject *parent) -> Device * { return new RdpDevice(config, parent); },

@@ -12,6 +12,7 @@ namespace kvmux {
 VncDevice::VncDevice(const DeviceConfig &config, QObject *parent) : Device(config, parent)
 {
 	m_rfb.setSettleTime(QSettings().value(QStringLiteral("vnc/settle"), 25).toInt());
+	m_rfb.setH264Allowed(config.extra.value(QStringLiteral("video")).toString() != QLatin1String("exact"));
 	connect(&m_rfb, &RfbClient::sendBytes, this, [this](const QByteArray &bytes) {
 		if (m_socket)
 			m_socket->write(bytes);
