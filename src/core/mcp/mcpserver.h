@@ -52,6 +52,7 @@ private:
 	// For a device with several machines behind it, arguments name one in "port".
 	void withSession(const QJsonObject &arguments, bool needPicture, bool needControl, WithSession then);
 	// The same on a known device: the saved one (no port), or one of its machines.
+	void terminalTool(const QString &tool, Session *session, const QJsonObject &arguments, Done done);
 	void openSession(const QString &deviceId, const PortInfo &port, const QJsonObject &arguments,
 		bool needPicture, bool needControl, WithSession then);
 	// True for a saved device that leaves open which of its machines to show.

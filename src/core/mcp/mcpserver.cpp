@@ -141,6 +141,16 @@ QJsonArray McpServer::tools()
 			{{QStringLiteral("keys"), field("string", "The combinations.")}}, {QStringLiteral("keys")}),
 		tool("type_text", "Types text on the device, as key presses. For text, not for shortcuts: use key for those.",
 			{{QStringLiteral("text"), field("string", "The text.")}}, {QStringLiteral("text")}),
+		tool("terminal_read", "For a device that is a text console (a container's console, a serial line, a shell): its "
+			"screen as text, with the cursor's place. Such a device has no picture, so screenshot and the mouse tools do not apply.",
+			{{QStringLiteral("history"), field("integer", "Also this many of the lines that left the top of the screen (default 0).")}}),
+		tool("terminal_write", "Sends input to a text console, as if typed, then waits until the console has been quiet for a "
+			"moment and answers with its screen. Enter is \\r; other keys are their escape sequences (Escape \\u001b, "
+			"Control+C \\u0003, arrow up \\u001b[A).",
+			{{QStringLiteral("text"), field("string", "What to send.")},
+			 {QStringLiteral("wait_ms"), field("integer", "Answer when the console printed nothing for this long (default 500), "
+				"and after ten seconds at the latest. 0: at once, without the screen.")}},
+			{QStringLiteral("text")}),
 		tool("media_status", "Virtual media of a device that has it: which ways it offers (an image file as a CD, its file "
 			"store as a USB flash drive), what the computer sees now, and the files in the device's store.", {}),
 		tool("media_mount_image", "Shows the computer one image file from the device's store: an .iso as a CD, any other image as a "
@@ -291,7 +301,7 @@ void McpServer::whenReady(Session *session, bool needPicture, std::function<void
 			error = QStringLiteral("The session was closed");
 		} else {
 			Device *device = watched->device();
-			if (device->state() == Device::State::Connected && (!needPicture || watched->feed()->latestFrame().isValid())) {
+			if (device->state() == Device::State::Connected && (!needPicture || watched->terminal() || watched->feed()->latestFrame().isValid())) {
 				// ready
 			} else if (device->state() == Device::State::Failed) {
 				error = QStringLiteral("Cannot connect to %1: %2").arg(device->config().name, device->stateMessage());
@@ -538,7 +548,7 @@ void McpServer::call(const QString &tool, const QJsonObject &arguments, Done don
 	}
 
 	static const QStringList inputTools = {QStringLiteral("mouse_move"), QStringLiteral("mouse_click"), QStringLiteral("mouse_drag"),
-		QStringLiteral("mouse_scroll"), QStringLiteral("key"), QStringLiteral("type_text")};
+		QStringLiteral("mouse_scroll"), QStringLiteral("key"), QStringLiteral("type_text"), QStringLiteral("terminal_write")};
 	const bool isInput = inputTools.contains(tool);
 	if (tool == QLatin1String("list_actions") || tool == QLatin1String("run_action")) {
 		// About the saved device, whichever of its computers is meant: no session is needed.
@@ -598,14 +608,14 @@ void McpServer::call(const QString &tool, const QJsonObject &arguments, Done don
 	static const QStringList mediaTools = {QStringLiteral("media_status"), QStringLiteral("media_mount_image"),
 		QStringLiteral("media_share_files"), QStringLiteral("media_disconnect")};
 	static const QStringList quietTools = {QStringLiteral("record_start"), QStringLiteral("record_stop"), QStringLiteral("record_status"),
-		QStringLiteral("stream_settings"), QStringLiteral("set_stream_setting")};
+		QStringLiteral("stream_settings"), QStringLiteral("set_stream_setting"), QStringLiteral("terminal_read")};
 	const bool isQuiet = quietTools.contains(tool);
 	if (!isInput && tool != QLatin1String("connect") && tool != QLatin1String("screenshot") && !mediaTools.contains(tool) && !isQuiet) {
 		done(text(QStringLiteral("kvmux has no tool named %1").arg(tool), true));
 		return;
 	}
 	const bool needPicture = tool == QLatin1String("record_start")
-		|| (tool != QLatin1String("key") && tool != QLatin1String("type_text") && !isMedia && !isQuiet);
+		|| (tool != QLatin1String("key") && tool != QLatin1String("type_text") && tool != QLatin1String("terminal_write") && !isMedia && !isQuiet);
 	// A drive that comes or goes changes the computer as input does: it needs control too. So
 	// does a stream setting, which changes the picture for everyone.
 	const bool needControl = isInput || (isMedia && tool != QLatin1String("media_status")) || tool == QLatin1String("set_stream_setting");
@@ -614,7 +624,19 @@ void McpServer::call(const QString &tool, const QJsonObject &arguments, Done don
 			done(text(error, true));
 			return;
 		}
-		if (tool == QLatin1String("connect")) {
+		Terminal *terminal = session->terminal();
+		if (tool == QLatin1String("terminal_read") || tool == QLatin1String("terminal_write")) {
+			if (!terminal)
+				done(text(QStringLiteral("%1 is not a text console: it has a picture. Use screenshot, key and type_text.").arg(session->device()->config().name), true));
+			else
+				terminalTool(tool, session, arguments, done);
+		} else if (terminal && tool != QLatin1String("connect") && tool != QLatin1String("type_text")) {
+			done(text(QStringLiteral("%1 is a text console: it has no picture, mouse or single keys. Use terminal_read and terminal_write.")
+				.arg(session->device()->config().name), true));
+		} else if (terminal && tool == QLatin1String("type_text")) {
+			terminal->send(arguments.value(QLatin1String("text")).toString().toUtf8());
+			done(text(QStringLiteral("Sent. terminal_read shows the screen.")));
+		} else if (tool == QLatin1String("connect")) {
 			done(text(QString::fromUtf8(QJsonDocument(describe(session->device()->config())).toJson(QJsonDocument::Indented))));
 		} else if (tool == QLatin1String("screenshot")) {
 			screenshot(session, arguments, done);
@@ -645,6 +667,57 @@ void McpServer::call(const QString &tool, const QJsonObject &arguments, Done don
 			mouse(tool, session, arguments, done);
 		}
 	});
+}
+
+// A text console's screen for an agent: the lines, then where the cursor is.
+static QString terminalScreen(const Terminal *terminal, int history)
+{
+	const int first = -qBound(0, history, terminal->keptLines());
+	QString screen = terminal->text(first, terminal->rows() - 1);
+	while (screen.endsWith(QLatin1Char('\n')))
+		screen.chop(1);
+	return QStringLiteral("%1\n\n[%2 x %3 characters; cursor at line %4, column %5%6%7]")
+		.arg(screen).arg(terminal->columns()).arg(terminal->rows()).arg(terminal->cursor().y() + 1).arg(terminal->cursor().x() + 1)
+		.arg(terminal->alternateScreen() ? QStringLiteral("; a full-screen program is running") : QString())
+		.arg(first < 0 ? QStringLiteral("; with %1 earlier lines").arg(-first) : QString());
+}
+
+void McpServer::terminalTool(const QString &tool, Session *session, const QJsonObject &arguments, Done done)
+{
+	Terminal *terminal = session->terminal();
+	const int history = arguments.value(QLatin1String("history")).toInt();
+	if (tool == QLatin1String("terminal_read")) {
+		done(text(terminalScreen(terminal, history)));
+		return;
+	}
+	const QString typed = arguments.value(QLatin1String("text")).toString();
+	if (typed.isEmpty()) {
+		done(text(QStringLiteral("terminal_write needs text"), true));
+		return;
+	}
+	const int quiet = arguments.contains(QLatin1String("wait_ms")) ? qBound(0, arguments.value(QLatin1String("wait_ms")).toInt(), 10000) : 500;
+	terminal->send(typed.toUtf8());
+	if (quiet == 0) {
+		done(text(QStringLiteral("Sent.")));
+		return;
+	}
+	// Answer when the console has printed nothing for a moment, or after ten seconds.
+	auto *wait = new QTimer(terminal);
+	wait->setSingleShot(true);
+	wait->setInterval(quiet);
+	auto *limit = new QTimer(wait);
+	limit->setSingleShot(true);
+	const QPointer<Terminal> watched(terminal);
+	const auto answer = [wait, watched, done] {
+		wait->deleteLater();
+		if (watched)
+			done(text(terminalScreen(watched, 0)));
+	};
+	connect(wait, &QTimer::timeout, this, answer);
+	connect(limit, &QTimer::timeout, this, answer);
+	connect(session->device(), &Device::terminalOutput, wait, [wait] { wait->start(); });
+	wait->start();
+	limit->start(10000);
 }
 
 void McpServer::screenshot(Session *session, const QJsonObject &arguments, Done done)
