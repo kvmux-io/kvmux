@@ -28,19 +28,23 @@ std::optional<DeviceConfig> deviceFromOptions(const QCommandLineParser &parser, 
 
 	DeviceConfig config;
 	config.driver = parser.value(QStringLiteral("driver"));
-	config.url = QUrl::fromUserInput(parser.value(QStringLiteral("url")));
-	if (!config.url.isValid() || config.url.host().isEmpty()) {
-		*error = QStringLiteral("Not a valid address: %1").arg(parser.value(QStringLiteral("url")));
-		return std::nullopt;
-	}
-	config.id = config.url.host();
-	config.name = config.url.host();
 	registerBuiltinDrivers();
 	const DriverRegistry::Driver *driver = DriverRegistry::instance().driver(config.driver);
 	if (!driver) {
 		*error = QStringLiteral("No driver named %1").arg(config.driver);
 		return std::nullopt;
 	}
+	// An empty address is one too, for a driver whose device then lists machines to choose from.
+	const QString address = parser.value(QStringLiteral("url")).trimmed();
+	if (!address.isEmpty() || !driver->addressOptional) {
+		config.url = QUrl::fromUserInput(address);
+		if (!config.url.isValid() || config.url.host().isEmpty()) {
+			*error = QStringLiteral("Not a valid address: %1").arg(address);
+			return std::nullopt;
+		}
+	}
+	config.id = address.isEmpty() ? config.driver : config.url.host();
+	config.name = address.isEmpty() ? driver->noAddressName : config.url.host();
 	config.user = parser.isSet(QStringLiteral("user")) ? parser.value(QStringLiteral("user")) : driver->defaultUser;
 	if (!applySettings(parser, &config, error))
 		return std::nullopt;

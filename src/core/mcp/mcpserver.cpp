@@ -326,8 +326,7 @@ void McpServer::whenReady(Session *session, bool needPicture, std::function<void
 
 bool McpServer::choosesPort(const DeviceConfig &config)
 {
-	const DriverRegistry::Driver *driver = DriverRegistry::instance().driver(config.driver);
-	return driver && !driver->portField.isEmpty() && config.extra.value(driver->portField).toString().isEmpty();
+	return DriverRegistry::choosesPort(config);
 }
 
 void McpServer::withSession(const QJsonObject &arguments, bool needPicture, bool needControl, WithSession then)

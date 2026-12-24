@@ -3,9 +3,13 @@
 
 #include <QCoreApplication>
 
-QString certificateQuestion(const QString &deviceName, bool changed, const QString &details)
+QString certificateQuestion(const QString &deviceName, bool changed, const QString &details, bool hostKey)
 {
 	const auto tr = [](const char *text) { return QCoreApplication::translate("CertificatePrompt", text); };
+	if (hostKey) {
+		return tr("kvmux does not know the key of %1, and neither does your known_hosts file. If you trust it, kvmux accepts exactly this key for this host from now on.")
+			.arg(deviceName) + QLatin1String("\n\n") + details;
+	}
 	const QString what = changed
 			? tr("%1 shows a different certificate than the one you trusted.").arg(deviceName)
 			: tr("The certificate of %1 cannot be verified.").arg(deviceName);

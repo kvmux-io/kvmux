@@ -227,12 +227,13 @@ void TerminalWindow::askAboutCertificate(const QByteArray &sha256, const QString
 	const bool changed = !m_device->config().tlsFingerprint.isEmpty();
 	m_askingAboutCertificate = true;
 	m_failure->hide();
-	m_notice->ask(certificateQuestion(m_device->config().name, changed, details), {
+	const bool hostKey = m_device->config().driver == QLatin1String("ssh");
+	m_notice->ask(certificateQuestion(m_device->config().name, changed, details, hostKey), {
 		{tr("Cancel"), {}, [this] {
 			m_askingAboutCertificate = false;
 			updateFailure();
 		}, true},
-		{tr("Trust This Certificate"), QStringLiteral("primary"), [this, sha256] {
+		{hostKey ? tr("Trust This Key") : tr("Trust This Certificate"), QStringLiteral("primary"), [this, sha256] {
 			m_askingAboutCertificate = false;
 			m_device->trustCertificate(sha256);
 			emit configChanged(m_device->config());

@@ -7,8 +7,9 @@
 # Every build ships the same libraries of its own making, so that none depends on what a
 # system or a package manager happens to offer: a small LGPL FFmpeg with only what kvmux
 # decodes and records (scripts/ci-build-ffmpeg.sh), FreeRDP for the RDP driver
-# (scripts/ci-build-freerdp.sh) and libdatachannel for the sound of KVMs
-# (scripts/ci-build-libdatachannel.sh); the last two come from vcpkg on Windows, see
+# (scripts/ci-build-freerdp.sh), libdatachannel for the sound of KVMs
+# (scripts/ci-build-libdatachannel.sh) and libssh for the SSH driver
+# (scripts/ci-build-libssh.sh); the last three come from vcpkg on Windows, see
 # packaging/vcpkg. They are built once and kept in a cache.
 #
 # For a tag that starts with "v" the macOS app is also signed with a Developer ID certificate
@@ -69,13 +70,14 @@ jobs:
         id: deps
         with:
           path: ~/deps
-          key: deps-linux-${{ matrix.arch == 'aarch64' && '24' || '22' }}-${{ runner.arch }}-${{ hashFiles('scripts/ci-build-ffmpeg.sh', 'scripts/ci-build-freerdp.sh', 'scripts/ci-build-libdatachannel.sh') }}
-      - name: FFmpeg, FreeRDP and libdatachannel
+          key: deps-linux-${{ matrix.arch == 'aarch64' && '24' || '22' }}-${{ runner.arch }}-${{ hashFiles('scripts/ci-build-ffmpeg.sh', 'scripts/ci-build-freerdp.sh', 'scripts/ci-build-libdatachannel.sh', 'scripts/ci-build-libssh.sh') }}
+      - name: FFmpeg, FreeRDP, libdatachannel and libssh
         if: steps.deps.outputs.cache-hit != 'true'
         run: |
           scripts/ci-build-ffmpeg.sh "$HOME/deps"
           scripts/ci-build-freerdp.sh "$HOME/deps"
           scripts/ci-build-libdatachannel.sh "$HOME/deps"
+          scripts/ci-build-libssh.sh "$HOME/deps"
       - uses: jurplel/install-qt-action@b344308e4483fc892e0d27b3cd1b173ebdd95f06 # v4
         with:
           version: ${{ env.QT_VERSION }}
@@ -85,7 +87,7 @@ jobs:
         run: |
           export KVMUX_QT_DIR="$QT_ROOT_DIR" KVMUX_FREERDP_DIR="$HOME/deps"
           export PKG_CONFIG_PATH="$HOME/deps/lib/pkgconfig"
-          cmake --preset unix -DKVMUX_RDP=ON -DKVMUX_WEBRTC=ON -DCMAKE_BUILD_RPATH="$HOME/deps/lib"
+          cmake --preset unix -DKVMUX_RDP=ON -DKVMUX_WEBRTC=ON -DKVMUX_SSH=ON -DCMAKE_BUILD_RPATH="$HOME/deps/lib"
           cmake --build --preset unix
       - name: Run it once
         run: LD_LIBRARY_PATH="$HOME/deps/lib" ./build/unix/bin/kvmux-cli devices
@@ -95,7 +97,7 @@ jobs:
         run: |
           cmake --install build/unix --prefix stage --strip
           mkdir -p stage/lib
-          cp -a "$HOME"/deps/lib/lib{avcodec,avformat,avutil,swscale,swresample,winpr3,freerdp3,freerdp-client3,ssl,crypto,datachannel}.so.* stage/lib/
+          cp -a "$HOME"/deps/lib/lib{avcodec,avformat,avutil,swscale,swresample,winpr3,freerdp3,freerdp-client3,ssl,crypto,datachannel,ssh}.so.* stage/lib/
           scripts/ci-make-appimage.sh stage "$QT_ROOT_DIR" "$PWD/kvmux-${{ matrix.arch }}.AppImage"
           # It must run with nothing but itself: no Qt, no built libraries, no search paths.
           mv "$HOME/deps" "$HOME/deps.aside"
@@ -154,7 +156,7 @@ jobs:
         with:
           path: C:\deps\vcpkg
           key: freerdp-windows-${{ matrix.arch }}-${{ hashFiles('packaging/vcpkg/**') }}
-      - name: FreeRDP and libdatachannel
+      - name: FreeRDP, libdatachannel and libssh
         if: steps.freerdp.outputs.cache-hit != 'true'
         shell: pwsh
         run: |
@@ -177,7 +179,7 @@ jobs:
         run: |
           set KVMUX_QT_DIR=C:\Qt\%QT_VERSION%\${{ matrix.kit }}
           set KVMUX_FREERDP_DIR=C:\deps\vcpkg\kvmux-${{ matrix.arch }}-windows
-          cmake --preset windows-msvc -DKVMUX_RDP=ON -DKVMUX_WEBRTC=ON -DKVMUX_FFMPEG_DIR=C:/deps/ffmpeg || exit /b 1
+          cmake --preset windows-msvc -DKVMUX_RDP=ON -DKVMUX_WEBRTC=ON -DKVMUX_SSH=ON -DKVMUX_FFMPEG_DIR=C:/deps/ffmpeg || exit /b 1
           cmake --build --preset windows-msvc
       - name: Run it once
         run: |
@@ -312,13 +314,14 @@ jobs:
         id: deps
         with:
           path: ~/deps
-          key: deps-macos-${{ runner.arch }}-${{ hashFiles('scripts/ci-build-ffmpeg.sh', 'scripts/ci-build-freerdp.sh', 'scripts/ci-build-libdatachannel.sh') }}
-      - name: FFmpeg, FreeRDP and libdatachannel
+          key: deps-macos-${{ runner.arch }}-${{ hashFiles('scripts/ci-build-ffmpeg.sh', 'scripts/ci-build-freerdp.sh', 'scripts/ci-build-libdatachannel.sh', 'scripts/ci-build-libssh.sh') }}
+      - name: FFmpeg, FreeRDP, libdatachannel and libssh
         if: steps.deps.outputs.cache-hit != 'true'
         run: |
           scripts/ci-build-ffmpeg.sh "$HOME/deps"
           scripts/ci-build-freerdp.sh "$HOME/deps"
           scripts/ci-build-libdatachannel.sh "$HOME/deps"
+          scripts/ci-build-libssh.sh "$HOME/deps"
       - uses: jurplel/install-qt-action@b344308e4483fc892e0d27b3cd1b173ebdd95f06 # v4
         with:
           version: ${{ env.QT_VERSION }}
@@ -328,7 +331,7 @@ jobs:
         run: |
           export KVMUX_QT_DIR="$QT_ROOT_DIR" KVMUX_FREERDP_DIR="$HOME/deps"
           export PKG_CONFIG_PATH="$HOME/deps/lib/pkgconfig"
-          cmake --preset unix -DKVMUX_RDP=ON -DKVMUX_WEBRTC=ON -DCMAKE_BUILD_RPATH="$HOME/deps/lib"
+          cmake --preset unix -DKVMUX_RDP=ON -DKVMUX_WEBRTC=ON -DKVMUX_SSH=ON -DCMAKE_BUILD_RPATH="$HOME/deps/lib"
           cmake --build --preset unix
       - name: Run it once
         run: ./build/unix/bin/kvmux-cli devices

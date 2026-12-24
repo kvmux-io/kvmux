@@ -298,8 +298,10 @@ DeviceConfig DevicePage::draft() const
 	DeviceConfig config = m_config;
 	const QUrl url = addressOf(m_url->text(), m_driver->currentData().toString());
 	config.url = url;
-	config.name = m_name->text().trimmed().isEmpty() ? url.host() : m_name->text().trimmed();
 	config.driver = m_driver->currentData().toString();
+	const DriverRegistry::Driver *driver = DriverRegistry::instance().driver(config.driver);
+	config.name = !m_name->text().trimmed().isEmpty() ? m_name->text().trimmed()
+		: url.host().isEmpty() && driver ? driver->noAddressName : url.host();
 	config.user = m_user->text().trimmed();
 	config.extra.clear();
 	for (auto field = m_fields.cbegin(); field != m_fields.cend(); ++field) {
@@ -330,7 +332,9 @@ bool DevicePage::isChanged() const
 bool DevicePage::save()
 {
 	const QUrl url = addressOf(m_url->text(), m_driver->currentData().toString());
-	if (!url.isValid() || url.host().isEmpty()) {
+	const DriverRegistry::Driver *driver = DriverRegistry::instance().driver(m_driver->currentData().toString());
+	const bool noAddress = m_url->text().trimmed().isEmpty() && driver && driver->addressOptional;
+	if (!noAddress && (!url.isValid() || url.host().isEmpty())) {
 		NoticeBar::warn(this, tr("Enter the device's address, for example %1.").arg(m_url->placeholderText()));
 		m_url->setFocus();
 		return false;

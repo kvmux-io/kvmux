@@ -119,7 +119,7 @@ public:
 	void tapKeys(const QList<quint16> &hidUsages);
 
 	// Accept this certificate from now on (see certificateRejected). Call open() again after.
-	void trustCertificate(const QByteArray &sha256);
+	virtual void trustCertificate(const QByteArray &sha256);
 
 signals:
 	void stateChanged(kvmux::Device::State state, const QString &message);

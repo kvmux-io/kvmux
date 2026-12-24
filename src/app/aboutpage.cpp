@@ -24,6 +24,7 @@ const Library kLibraries[] = {
 	{"QtKeychain", "https://github.com/frankosterfeld/qtkeychain", "BSD-3-Clause", ""},
 	{"zlib", "https://zlib.net", "Zlib", ""},
 	{"libvterm", "https://www.leonerd.org.uk/code/libvterm/", "MIT", "the screen of text consoles"},
+	{"libssh", "https://www.libssh.org", "LGPL-2.1", "in builds with SSH"},
 	{"FreeRDP", "https://www.freerdp.com", "Apache-2.0", "in builds with Windows Remote Desktop"},
 	{"OpenSSL", "https://www.openssl.org", "Apache-2.0", "with FreeRDP"},
 	{"cJSON", "https://github.com/DaveGamble/cJSON", "MIT", "with FreeRDP on Windows"},

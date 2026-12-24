@@ -12,12 +12,21 @@ Devices are saved in a list, and several can be open at once. The machine's soun
 too, where the device carries it. A session can be recorded into a video file, with its sound. An agent can use the devices too, through the built-in MCP server. A device can also carry actions of its own: web requests and commands,
 for a power switch or a hardware KVM's port.
 
+A device can also be a text console in place of a screen: a shell over SSH, a container's
+console or a virtual machine's serial port on Proxmox. It opens in a terminal window.
+
 | Device type | Driver | Notes |
 |---|---|---|
 | GL.iNet Comet (GLKVM firmware) | `glkvm` | H.264 or H.265, whichever the device is set to. The setting `video` (`h264` or `h265`) changes the device to that, for all its users. |
 | Proxmox VE guest console | `proxmox` | The console of one VM or container (VNC through the Proxmox API). Log in with a user such as `root@pam`, or with an API token: `user@realm!token` as the user and the token's secret as the password. Pasted text is typed with a US keyboard layout. Leave the VM ID empty to save the whole server: Connect then lists the guests that login can see, and each one you pick opens in a window of its own. |
 | VNC server | `vnc` | Any VNC server over TCP: `vnc://host`, port 5900 unless given. Log in with the VNC password, or with none. A server that offers encryption with a certificate (VeNCrypt's X509 kinds, as TigerVNC and QEMU have) is used encrypted, and may ask for a user name too; any other connection is not encrypted. macOS Screen Sharing is reached with a macOS user name and password (the login itself is protected, the picture and the keys after it are not); without a user name, its "VNC viewers may control screen with password" option is used. Not yet: anonymous TLS, RealVNC's own encryption. Pasted text goes as characters, whatever the server's keyboard layout. |
 | Windows Remote Desktop (RDP) | `rdp` | A Windows machine's own remote desktop: a login session, not the machine's screen, so nothing before Windows runs. One monitor; the setting `size` gives its size: `window` (as large as the window that shows it, which new devices get), or a size such as `2560x1440` (1920 x 1080 when left out). Log in with a Windows user; `DOMAIN\user` for a domain account. The mouse pointer is not part of the picture: the window shows it as its own pointer, and pictures taken by the CLI or an agent have none. Copied text is shared through the clipboard: the setting `clipboard` is `send` (from this computer to the remote desktop; the default), `receive`, `both` or `off`. Text only, unless the setting `clipboard_images` says more: `yes` lets copied pictures cross too, and `files` pictures and files. Files copied on this computer cross when they are pasted on the remote desktop. Files copied there are fetched at once, into a temporary folder that is emptied at the next connection, and only up to the setting `clipboard_limit` in MB (256 when left out, `0` for any size); the window's status line says when a copy was too large. This computer's clipboard is told to the remote desktop only while its window is the active one. In builds with FreeRDP only (see Build). |
+| SSH | `ssh` | A shell on a machine, as text: `ssh://server`, port 22 unless given, or a name from `~/.ssh/config`. That file is read as `ssh` reads it (host name, port, user, keys, jump hosts) unless the setting `config` is `no`. It logs in with the keys `ssh` would use, or the one the setting `key` names, then with the password, which is also tried as a key's passphrase. A host whose key is in your `known_hosts` is trusted; for any other, kvmux asks once and keeps the answer in its own file (`ssh_hosts`, beside the device list), never in `known_hosts`. The setting `command` runs a program in place of the login shell. **Leave the address empty to get every host of `~/.ssh/config`:** Connect then lists them, and each one you pick opens in a window of its own. On Windows the keys of the SSH agent are not used: libssh cannot reach it there. |
+
+A Proxmox guest's text console is the same driver with the setting `console` at `text`: what
+the web interface shows for a container, and for a virtual machine its serial port, when it has
+one and its system puts a login there. A container picked from a server's guest list opens as
+text by itself.
 
 ## Layout
 
@@ -53,6 +62,10 @@ one) with its folder, the one that holds `bin`, `lib` and `share`, in the enviro
 `KVMUX_FREERDP_DIR`. CMake says which it is ("kvmux: RDP driver: yes"). `-DKVMUX_RDP=ON`
 makes a missing FreeRDP an error, `-DKVMUX_RDP=OFF` leaves the driver out.
 
+The SSH device type is built when libssh is found ("kvmux: SSH driver: yes"): `libssh-dev` on
+Debian and Ubuntu, `libssh` from Homebrew on macOS, vcpkg's `libssh` on Windows, found in the
+same folder as FreeRDP. `-DKVMUX_SSH=ON` and `-DKVMUX_SSH=OFF` work as for RDP.
+
 The sound of GL.iNet KVMs comes over WebRTC, and is built when libdatachannel is found (CMake:
 "kvmux: KVM sound over WebRTC: yes"); without it those KVMs are silent and all else works.
 Few systems package it: build it with `scripts/ci-build-libdatachannel.sh <folder>`, or take
@@ -84,7 +97,7 @@ On Linux, `cmake --install build/unix --prefix <folder>` adds the desktop entry 
 ### The builds that ship
 
 The automatic builds (`.github/workflows/build.yml`) make Linux x64, Linux ARM64, Windows x64,
-Windows ARM64 and macOS (Apple Silicon, macOS 14 or later), each with the same three libraries of its own
+Windows ARM64 and macOS (Apple Silicon, macOS 14 or later), each with the same four libraries of its own
 making, so that none depends on what a system or a package manager offers:
 
 - a small LGPL FFmpeg (`scripts/ci-build-ffmpeg.sh`) that decodes only H.264, H.265, MJPEG and
@@ -93,7 +106,9 @@ making, so that none depends on what a system or a package manager offers:
 - FreeRDP with only its libraries (`scripts/ci-build-freerdp.sh`; on Windows from vcpkg, with
   the manifest and triplets in `packaging/vcpkg`);
 - libdatachannel (`scripts/ci-build-libdatachannel.sh`; on Windows from vcpkg too), for the
-  sound of GL.iNet KVMs.
+  sound of GL.iNet KVMs;
+- libssh, the client side only (`scripts/ci-build-libssh.sh`; on Windows from vcpkg too), for
+  the SSH driver.
 
 The scripts run on a developer's machine too: each takes the folder to install into, which is
 then named in `PKG_CONFIG_PATH` (its `lib/pkgconfig`) and in `KVMUX_FREERDP_DIR`.
@@ -256,7 +271,17 @@ kvmux-cli media remove boot.iso --device desk
 ```
 
 A Proxmox server saved without `vmid` has several machines behind it. `kvmux-cli ports --device
-NAME` lists them; add `--set vmid=ID` to another command to use one of them.
+NAME` lists them; add `--set vmid=ID` to another command to use one of them. An SSH device
+without an address lists the hosts of `~/.ssh/config` the same way, and takes one with
+`--set host=NAME`.
+
+A text console has no picture. `text` sends it input and prints its screen:
+
+```
+kvmux-cli text 'uname -a\r' --driver ssh --url ssh://server.example
+kvmux-cli text --driver ssh --url "" --set host=NAME        a host of ~/.ssh/config
+kvmux-cli text '\r' --device pve --set vmid=100 --set console=text
+```
 
 ## Agents (MCP)
 
@@ -294,7 +319,8 @@ The token is in `mcp.json` beside `devices.json`. Whoever has it can use your de
 | `mouse_move`, `mouse_click`, `mouse_drag`, `mouse_scroll` | In pixels of the device's screen |
 | `key` | Combinations such as `ctrl+alt+delete`, one after the other |
 | `type_text` | Text, typed as key presses |
-| `list_ports` | The computers behind a device that has several (a Proxmox server saved without a VM ID). The other tools then take one of them in `port` |
+| `terminal_read`, `terminal_write` | For a text console, which has no picture: its screen as text, and input as it would be typed |
+| `list_ports` | The computers behind a device that has several (a Proxmox server saved without a VM ID, an SSH device without an address). The other tools then take one of them in `port` |
 | `list_actions`, `run_action` | The device's actions that you opened to agents |
 | `media_status`, `media_mount_image`, `media_share_files`, `media_disconnect` | A Comet's virtual drive: an image as a CD, or the file store as a USB flash drive |
 | `record_start`, `record_stop`, `record_status` | A recording of the screen, with its sound, into this computer's video folder. The agent ends only a recording it started; one it leaves running ends when it disconnects |
@@ -329,7 +355,8 @@ The libraries it uses keep their own licences, and that sets a rule for the code
 modules that the open-source edition offers under the LGPL, and an LGPL build of FFmpeg, both
 linked dynamically. The allowed Qt modules are listed in the top `CMakeLists.txt`.
 FreeRDP, which the optional RDP driver uses, is under the Apache licence 2.0; libdatachannel,
-for the sound of GL.iNet KVMs, under the Mozilla Public License 2.0.
+for the sound of GL.iNet KVMs, under the Mozilla Public License 2.0; libssh, which the optional
+SSH driver uses, under the LGPL 2.1, and is linked dynamically too.
 
 The marks of Proxmox, GL.iNet and Windows in the device list are trademarks of their owners and
 only say what kind of device a row is; kvmux is not affiliated with them. See `NOTICE`.

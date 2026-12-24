@@ -4,6 +4,9 @@
 #include "core/drivers/glkvm/glkvmdevice.h"
 #include "core/drivers/proxmox/proxmoxdevice.h"
 #include "core/drivers/vnc/vncdevice.h"
+#ifdef KVMUX_HAVE_SSH
+#include "core/drivers/ssh/sshdevice.h"
+#endif
 #ifdef KVMUX_HAVE_RDP
 #include "core/drivers/rdp/rdpdevice.h"
 #endif
@@ -19,6 +22,13 @@ DriverRegistry &DriverRegistry::instance()
 void DriverRegistry::add(Driver driver)
 {
 	m_drivers.append(std::move(driver));
+}
+
+bool DriverRegistry::choosesPort(const DeviceConfig &config)
+{
+	const Driver *driver = instance().driver(config.driver);
+	return driver && !driver->portField.isEmpty() && config.extra.value(driver->portField).toString().trimmed().isEmpty()
+		&& (!driver->addressOptional || config.url.host().isEmpty());
 }
 
 const DriverRegistry::Driver *DriverRegistry::driver(const QString &name) const
@@ -96,6 +106,20 @@ void registerBuiltinDrivers()
 		 {QStringLiteral("clipboard_limit"), QStringLiteral("Fetch files up to"),
 			QStringLiteral("The largest copy on the remote desktop that is fetched to this computer"), {},
 			DriverRegistry::Field::Kind::Number, 0, 100000, 256, QStringLiteral("MB"), QStringLiteral("Any size")}}});
+#endif
+#ifdef KVMUX_HAVE_SSH
+	DriverRegistry::instance().add({QStringLiteral("ssh"), QStringLiteral("SSH (a shell as text)"),
+		[](const DeviceConfig &config, QObject *parent) -> Device * { return new SshDevice(config, parent); },
+		QStringLiteral("ssh://server.example, or empty for the hosts of ~/.ssh/config"), QString(),
+		QStringLiteral("Empty: as ~/.ssh/config says, or your name on this computer"),
+		{{QStringLiteral("key"), QStringLiteral("Key file"),
+			QStringLiteral("A private key. Empty: the keys ssh would use; the password is also tried as a key's passphrase")},
+		 {QStringLiteral("config"), QStringLiteral("~/.ssh/config"),
+			QStringLiteral("A host's name, port, user, keys and jump hosts come from there, as for ssh"),
+			{{QString(), QStringLiteral("Used")}, {QStringLiteral("no"), QStringLiteral("Not read")}}},
+		 {QStringLiteral("command"), QStringLiteral("Program"),
+			QStringLiteral("Run in place of the login shell, for example: tmux new -A -s main")}},
+		QStringLiteral("host"), true, true, QStringLiteral("SSH hosts")});
 #endif
 }
 

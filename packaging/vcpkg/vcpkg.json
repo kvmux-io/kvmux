@@ -1,5 +1,5 @@
 {
-  "$comment": "What the Windows builds of kvmux take from vcpkg: FreeRDP, for the RDP driver, with OpenSSL; and libdatachannel with media transport (libSRTP) and without its WebSocket part, for the sound of KVMs. Installed with the triplets beside this file; see the Windows job in .github/workflows/build.yml.",
+  "$comment": "What the Windows builds of kvmux take from vcpkg: FreeRDP, for the RDP driver, with OpenSSL; libdatachannel with media transport (libSRTP) and without its WebSocket part, for the sound of KVMs; and libssh, the client only, for the SSH driver. Installed with the triplets beside this file; see the Windows job in .github/workflows/build.yml.",
   "dependencies": [
     "freerdp",
     {
@@ -8,6 +8,10 @@
       "features": [
         "srtp"
       ]
+    },
+    {
+      "name": "libssh",
+      "default-features": false
     }
   ],
   "builtin-baseline": "9818f30a97c7d9a6e00fc86708cd065773d16ec8"

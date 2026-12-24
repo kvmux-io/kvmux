@@ -54,6 +54,10 @@ public:
 		// filled in (SessionManager::open with a port).
 		QString portField;
 		bool passwordOptional = false; // some of these devices take a connection without one
+		// A device of this driver may have no address. It then has portField's machines to
+		// choose from, and noAddressName is what it is called when a person gave it no name.
+		bool addressOptional = false;
+		QString noAddressName;
 	};
 
 	static DriverRegistry &instance();
@@ -63,6 +67,9 @@ public:
 	const Driver *driver(const QString &name) const;
 	// A new device, or nullptr when no driver has config.driver as its name.
 	Device *create(const DeviceConfig &config, QObject *parent = nullptr) const;
+	// The device shows no machine itself: it lists several, and one of them is opened as a
+	// device of its own (see Driver::portField).
+	static bool choosesPort(const DeviceConfig &config);
 
 private:
 	QList<Driver> m_drivers;

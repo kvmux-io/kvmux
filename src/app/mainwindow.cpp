@@ -308,7 +308,8 @@ void MainWindow::refresh()
 		item->setData(DeviceDelegate::IdRole, config.id);
 		item->setData(DeviceDelegate::TypeRole, config.driver);
 		item->setData(DeviceDelegate::NameRole, config.name);
-		item->setData(DeviceDelegate::DetailRole, QStringLiteral("%1  ·  %2").arg(config.url.toString(QUrl::RemoveScheme).mid(2), driver ? driver->title : config.driver));
+		item->setData(DeviceDelegate::DetailRole, config.url.isEmpty() ? (driver ? driver->title : config.driver)
+			: QStringLiteral("%1  ·  %2").arg(config.url.toString(QUrl::RemoveScheme).mid(2), driver ? driver->title : config.driver));
 		item->setData(DeviceDelegate::StateRole, int(shown));
 		item->setData(DeviceDelegate::StateTextRole, state);
 		if (config.id == selected)
@@ -627,7 +628,7 @@ void MainWindow::connectDevice()
 		if (!error.isEmpty())
 			statusBar()->showMessage(tr("The password of %1 could not be read: %2").arg(config->name, error), 8000);
 		const DriverRegistry::Driver *driver = DriverRegistry::instance().driver(config->driver);
-		const bool needsPort = driver && !driver->portField.isEmpty() && config->extra.value(driver->portField).toString().trimmed().isEmpty();
+		const bool needsPort = DriverRegistry::choosesPort(*config);
 		const auto go = [this, show, id, needsPort](const QString &password) {
 			const auto config = m_store.device(id);
 			if (!config)
