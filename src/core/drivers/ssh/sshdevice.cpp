@@ -2,6 +2,7 @@
 #include "core/drivers/ssh/sshdevice.h"
 
 #include "core/devicestore.h"
+#include "core/drivers/ssh/sshagent.h"
 #include "core/drivers/ssh/sshconfig.h"
 
 #include <QDir>
@@ -204,6 +205,12 @@ void SshConnection::run()
 		emit ended(true, false, tr("No memory for the connection"));
 		return;
 	}
+	// On Windows the agent's keys come through a socket made here (sshagent.h). It is closed
+	// when this function is left, whichever way, after the session that used it.
+	struct Agent {
+		qintptr socket = -1;
+		~Agent() { sshAgentBridgeClose(socket); }
+	} agent;
 	const auto fail = [&](const QString &what) {
 		const QString detail = QString::fromUtf8(ssh_get_error(session)).trimmed();
 		if (!m_stop)
@@ -236,6 +243,9 @@ void SshConnection::run()
 	}
 
 	emit progress(tr("Logging in"));
+	agent.socket = sshAgentBridgeOpen();
+	if (agent.socket != -1)
+		ssh_set_agent_socket(session, socket_t(agent.socket));
 	QString tried;
 	if (!logIn(session, &tried)) {
 		if (!m_stop) {
