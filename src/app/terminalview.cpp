@@ -362,7 +362,7 @@ bool TerminalView::event(QEvent *event)
 	// The keys are the machine's: a key that is also a shortcut of the window goes there, not
 	// to the window. The window keeps the combinations no terminal program gets anyway: with
 	// Command on a Mac; elsewhere Control with Shift, and Control with Alt unless that types a
-	// character (AltGr).
+	// character (AltGr); and Control with plus, minus and zero, the text's size.
 	if (event->type() == QEvent::ShortcutOverride) {
 		const auto *key = static_cast<QKeyEvent *>(event);
 		const Qt::KeyboardModifiers modifiers = key->modifiers();
@@ -370,7 +370,9 @@ bool TerminalView::event(QEvent *event)
 		const bool windows = modifiers & Qt::ControlModifier;
 #else
 		const bool printable = !key->text().isEmpty() && key->text().at(0).unicode() >= 0x20;
-		const bool windows = (modifiers & Qt::ControlModifier) && ((modifiers & Qt::ShiftModifier) || ((modifiers & Qt::AltModifier) && !printable));
+		const bool size = !(modifiers & Qt::AltModifier) && (key->key() == Qt::Key_Plus || key->key() == Qt::Key_Equal || key->key() == Qt::Key_Minus || key->key() == Qt::Key_0);
+		const bool windows = (modifiers & Qt::ControlModifier)
+							 && ((modifiers & Qt::ShiftModifier) || ((modifiers & Qt::AltModifier) && !printable) || size);
 #endif
 		if (!windows) {
 			event->accept();

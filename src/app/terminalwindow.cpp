@@ -159,9 +159,13 @@ void TerminalWindow::buildMenus()
 	smaller->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_Minus));
 	usual->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_0));
 #else
-	larger->setShortcut(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_Plus));
-	smaller->setShortcut(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_Minus));
-	usual->setShortcut(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_0));
+	// With Control alone, as other terminals have them. One key press must fit one of an action's
+	// combinations only, or Qt takes it for a conflict and does nothing. A sign that needs Shift
+	// arrives without Shift in its combination: Ctrl+Shift+= is Ctrl++, and Ctrl+Shift+- is
+	// Ctrl+_ or Ctrl+Shift+-. Windows keeps Ctrl+Shift+0 to itself, so the zero has no such twin.
+	larger->setShortcuts({QKeySequence(Qt::CTRL | Qt::Key_Plus), QKeySequence(Qt::CTRL | Qt::Key_Equal)});
+	smaller->setShortcuts({QKeySequence(Qt::CTRL | Qt::Key_Minus), QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_Minus)});
+	usual->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_0));
 #endif
 }
 
