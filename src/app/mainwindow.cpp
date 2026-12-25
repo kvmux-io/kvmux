@@ -160,6 +160,7 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent)
 	});
 	connect(m_group, &QToolButton::toggled, this, [this](bool grouped) {
 		QSettings().setValue(QStringLiteral("list/grouped"), grouped);
+		showGroupButton();
 		refresh();
 	});
 	connect(Theme::instance(), &Theme::changed, this, &MainWindow::showViewButton);
@@ -942,7 +943,8 @@ void MainWindow::showHeaderMenu(const QPoint &position)
 	menu.exec(m_list->viewport()->mapToGlobal(position));
 }
 
-// The button that groups the list: a heading's arrow and line over two rows.
+// The button that groups the list: a heading's arrow and line over two rows. It is a switch, and
+// shows which way it is.
 void MainWindow::showGroupButton()
 {
 	const qreal ratio = devicePixelRatioF();
@@ -952,7 +954,10 @@ void MainWindow::showGroupButton()
 	{
 		QPainter painter(&picture);
 		painter.setRenderHint(QPainter::Antialiasing);
-		painter.setPen(QPen(Theme::instance()->colours().secondary, 1.5, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+		// Switched on, the button is filled with the accent (kvmux.qss), and the picture goes on top.
+		const Theme::Colours &colours = Theme::instance()->colours();
+		painter.setPen(QPen(m_group->isChecked() ? colours.onAccent : colours.secondary, 1.5, Qt::SolidLine, Qt::RoundCap,
+							Qt::RoundJoin));
 		painter.drawPolyline(QPolygonF({QPointF(2, 3), QPointF(4.2, 5.2), QPointF(6.4, 3)}));
 		painter.drawLine(QPointF(9, 4), QPointF(14, 4));
 		painter.drawLine(QPointF(5, 9), QPointF(14, 9));
