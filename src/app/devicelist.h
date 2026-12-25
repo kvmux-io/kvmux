@@ -37,6 +37,8 @@ private:
 	void begin();
 	void end(bool drop);
 	int placeAt(const QPoint &at) const;
+	// A saved device's row: what can be moved, and what a moved row can go between.
+	bool isMovable(int row) const;
 
 	QListWidgetItem *m_pressed = nullptr;
 	QPoint m_pressedAt;

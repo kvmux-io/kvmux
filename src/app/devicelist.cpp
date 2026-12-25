@@ -15,7 +15,7 @@ void DeviceList::mousePressEvent(QMouseEvent *event)
 	m_pressed = nullptr;
 	if (event->button() == Qt::LeftButton) {
 		QListWidgetItem *item = itemAt(event->position().toPoint());
-		if (item && !item->data(DeviceDelegate::IdRole).toString().isEmpty()
+		if (item && isMovable(row(item))
 			&& !DeviceDelegate::menuRect(visualItemRect(item), m_grid).contains(event->position().toPoint())) {
 			m_pressed = item;
 			m_pressedAt = event->position().toPoint();
@@ -83,8 +83,21 @@ void DeviceList::setGrid(bool grid)
 // The place a pointer there means. Rows: before the first row whose middle is below it. Tiles:
 // before the first tile that is in a later line, or in the pointer's line with its middle to
 // the right.
+bool DeviceList::isMovable(int row) const
+{
+	const QListWidgetItem *it = item(row);
+	return it && !it->data(DeviceDelegate::IdRole).toString().isEmpty() && !it->data(DeviceDelegate::FoundRole).toBool();
+}
+
 int DeviceList::placeAt(const QPoint &at) const
 {
+	// A row stays among its neighbours: within its heading's devices in a grouped list, and
+	// before the devices that are not saved ones.
+	int first = row(m_pressed), last = first;
+	while (isMovable(first - 1))
+		--first;
+	while (isMovable(last + 1))
+		++last;
 	int place = 0;
 	for (; place < count(); ++place) {
 		const QRect tile = visualItemRect(item(place));
@@ -95,7 +108,7 @@ int DeviceList::placeAt(const QPoint &at) const
 			break;
 		}
 	}
-	return place;
+	return qBound(first, place, last + 1);
 }
 
 void DeviceList::begin()
@@ -166,16 +179,18 @@ void DeviceList::paintEvent(QPaintEvent *event)
 	QPainter painter(viewport());
 	painter.setRenderHint(QPainter::Antialiasing);
 	painter.setPen(QPen(Theme::instance()->colours().accent, 3, Qt::SolidLine, Qt::RoundCap));
+	// After the last row it can go behind: the next one is a heading, or none.
+	const bool after = m_place > 0 && !isMovable(m_place);
 	if (m_grid) {
 		// A line at the side of the tile it would go before, or after the last one.
-		const QRect tile = visualItemRect(item(qMin(m_place, count() - 1)));
-		const int x = qBound(2, m_place < count() ? tile.left() : tile.right() + 1, viewport()->width() - 2);
+		const QRect tile = visualItemRect(item(after ? m_place - 1 : m_place));
+		const int x = qBound(2, after ? tile.right() + 1 : tile.left(), viewport()->width() - 2);
 		painter.drawLine(QPointF(x, tile.top() + 12), QPointF(x, tile.bottom() - 12));
 		return;
 	}
 	// A line in the gap where the row would go.
 	const int gap = spacing();
-	const int y = m_place < count() ? visualItemRect(item(m_place)).top() - gap : visualItemRect(item(count() - 1)).bottom() + 1 + gap;
+	const int y = after ? visualItemRect(item(m_place - 1)).bottom() + 1 + gap : visualItemRect(item(m_place)).top() - gap;
 	const int line = qBound(2, y, viewport()->height() - 2);
 	painter.drawLine(QPointF(10, line), QPointF(viewport()->width() - 10, line));
 }

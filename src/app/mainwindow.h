@@ -7,6 +7,7 @@
 #include "core/secretstore.h"
 #include "core/sessionmanager.h"
 
+#include <QFileSystemWatcher>
 #include <QHash>
 #include <QMainWindow>
 #include <QPointer>
@@ -63,7 +64,15 @@ private:
 	// Remembers when a device was last connected to, for the order "recently connected".
 	void noteConnected(const QString &deviceId);
 	void showViewButton();
+	void showGroupButton();
 	void showDeviceMenu(const QPoint &position);
+	// The menu of a heading in the grouped list, and what a click on it does.
+	void showHeaderMenu(const QPoint &position);
+	void setCollapsed(const QString &driver, bool collapsed);
+	// The hosts of ~/.ssh/config, as devices that are found, not saved.
+	void findSshHosts();
+	// A page that makes a saved device of a found one.
+	void saveFoundDevice();
 	void applyAgentSettings();
 	void buildTray();
 	void updateTray();
@@ -75,6 +84,10 @@ private:
 	QLineEdit *m_search = nullptr; // shows only the devices that match
 	QComboBox *m_sort = nullptr;   // the order of the list
 	QToolButton *m_view = nullptr; // rows or tiles
+	QToolButton *m_group = nullptr; // a heading for each kind of device
+	QAction *m_showSshHosts = nullptr; // null in a build without SSH
+	QFileSystemWatcher m_sshWatcher; // the folder of ~/.ssh/config
+	QHash<QString, QString> m_foundDetails; // what a found device's row says under its name
 	QStackedWidget *m_pages = nullptr; // the list, and over it what edits a device
 	QLabel *m_subtitle = nullptr;
 	NoticeBar *m_notice = nullptr;

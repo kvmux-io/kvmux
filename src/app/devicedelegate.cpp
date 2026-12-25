@@ -5,6 +5,8 @@
 
 #include "theme.h"
 
+#include "core/driverregistry.h"
+
 #include <QPainter>
 #include <QPainterPath>
 
@@ -134,19 +136,46 @@ void DeviceDelegate::paintKind(QPainter *painter, const QRectF &square, const QS
 			for (qreal y : {2.5, 12.6})
 				painter->drawRect(QRectF(x, y, 8.9, 8.9));
 		}
+	} else if (driver == QLatin1String("ssh")) {
+		// A shell: a prompt on a screen.
+		painter->setPen(QPen(c.secondary, 1.6, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+		painter->setBrush(Qt::NoBrush);
+		painter->drawRoundedRect(QRectF(1.5, 4.5, 21, 15), 2.5, 2.5);
+		painter->setPen(QPen(c.text, 1.7, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+		painter->drawPolyline(QPolygonF({QPointF(6, 9), QPointF(9.5, 12), QPointF(6, 15)}));
+		painter->drawLine(QPointF(12, 15.2), QPointF(17, 15.2));
 	} else {
-		// VNC has no one mark: its three letters on a screen.
+		// VNC and SPICE have no one mark: their letters on a screen.
+		const bool spice = driver == QLatin1String("spice");
 		painter->setPen(QPen(c.secondary, 1.6, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
 		painter->setBrush(Qt::NoBrush);
 		painter->drawRoundedRect(QRectF(1.5, 4.5, 21, 15), 2.5, 2.5);
 		QFont font = painter->font();
-		font.setPixelSize(8);
+		font.setPixelSize(spice ? 6 : 8);
 		font.setWeight(QFont::Bold);
 		painter->setFont(font);
 		painter->setPen(c.text);
-		painter->drawText(QRectF(1.5, 4.5, 21, 15), Qt::AlignCenter, QStringLiteral("VNC"));
+		painter->drawText(QRectF(1.5, 4.5, 21, 15), Qt::AlignCenter, spice ? QStringLiteral("SPICE") : QStringLiteral("VNC"));
 	}
 	painter->restore();
+}
+
+QString DeviceDelegate::groupTitle(const QString &driver)
+{
+	if (driver == QLatin1String("glkvm"))
+		return tr("GL.iNet KVMs");
+	if (driver == QLatin1String("proxmox"))
+		return tr("Proxmox");
+	if (driver == QLatin1String("vnc"))
+		return tr("VNC");
+	if (driver == QLatin1String("spice"))
+		return tr("SPICE");
+	if (driver == QLatin1String("rdp"))
+		return tr("Remote Desktop");
+	if (driver == QLatin1String("ssh"))
+		return tr("SSH");
+	const kvmux::DriverRegistry::Driver *known = kvmux::DriverRegistry::instance().driver(driver);
+	return known ? known->title : driver;
 }
 
 QRect DeviceDelegate::menuRect(const QRect &row, bool grid)
@@ -160,7 +189,7 @@ void DeviceDelegate::paint(QPainter *painter, const QStyleOptionViewItem &option
 {
 	const Theme::Colours &c = Theme::instance()->colours();
 	const State state = State(index.data(StateRole).toInt());
-	if (state != Hint && option.widget && option.widget->property("grid").toBool()) {
+	if (state != Hint && state != Header && option.widget && option.widget->property("grid").toBool()) {
 		paintTile(painter, option, index);
 		return;
 	}
@@ -168,6 +197,37 @@ void DeviceDelegate::paint(QPainter *painter, const QStyleOptionViewItem &option
 
 	painter->save();
 	painter->setRenderHint(QPainter::Antialiasing);
+
+	if (state == Header) {
+		// An arrow that says whether its devices show, the title, how many, and a line to the edge.
+		const bool hovered = option.state & QStyle::State_MouseOver;
+		const QPointF arrow(card.left() + 12, card.center().y());
+		painter->setPen(QPen(hovered ? c.text : c.secondary, 1.7, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+		if (index.data(CollapsedRole).toBool())
+			painter->drawPolyline(QPolygonF({arrow + QPointF(-2, -4), arrow + QPointF(2, 0), arrow + QPointF(-2, 4)}));
+		else
+			painter->drawPolyline(QPolygonF({arrow + QPointF(-4, -2), arrow + QPointF(0, 2), arrow + QPointF(4, -2)}));
+		QFont titleFont = option.font;
+		titleFont.setWeight(QFont::DemiBold);
+		painter->setFont(titleFont);
+		painter->setPen(hovered ? c.text : c.secondary);
+		const QString title = index.data(NameRole).toString();
+		qreal x = card.left() + 26;
+		painter->drawText(QRectF(x, card.top(), card.width(), card.height()), Qt::AlignLeft | Qt::AlignVCenter, title);
+		x += painter->fontMetrics().horizontalAdvance(title) + 8;
+		QFont small = option.font;
+		small.setPointSizeF(option.font.pointSizeF() - 0.5);
+		painter->setFont(small);
+		painter->setPen(c.secondary);
+		const QString count = index.data(DetailRole).toString();
+		painter->drawText(QRectF(x, card.top(), card.width(), card.height()), Qt::AlignLeft | Qt::AlignVCenter, count);
+		x += painter->fontMetrics().horizontalAdvance(count) + 12;
+		painter->setPen(QPen(c.border, 1));
+		if (x < card.right() - 6)
+			painter->drawLine(QPointF(x, card.center().y() + 0.5), QPointF(card.right() - 6, card.center().y() + 0.5));
+		painter->restore();
+		return;
+	}
 
 	if (state == Hint) {
 		painter->setPen(c.secondary);
@@ -324,10 +384,12 @@ void DeviceDelegate::paintTile(QPainter *painter, const QStyleOptionViewItem &op
 
 QSize DeviceDelegate::sizeHint(const QStyleOptionViewItem &option, const QModelIndex &index) const
 {
-	const bool hint = index.data(StateRole).toInt() == Hint;
+	const int state = index.data(StateRole).toInt();
+	const bool hint = state == Hint, header = state == Header;
 	if (option.widget && option.widget->property("grid").toBool()) {
+		// A heading and a hint take a line of the grid for themselves.
 		const auto *view = qobject_cast<const QAbstractItemView *>(option.widget);
-		return hint && view ? QSize(view->viewport()->width() - 12, 120) : tileSize();
+		return (hint || header) && view ? QSize(view->viewport()->width() - 12, header ? 34 : 120) : tileSize();
 	}
-	return QSize(option.rect.width(), hint ? 120 : 66);
+	return QSize(option.rect.width(), hint ? 120 : header ? 34 : 66);
 }

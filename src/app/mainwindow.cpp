@@ -15,6 +15,10 @@
 #include "theme.h"
 
 #include "core/driverregistry.h"
+#include "core/drivers/ssh/sshconfig.h"
+
+#include <QDir>
+#include <QFileInfo>
 
 #include <QClipboard>
 #include <QCollator>
@@ -120,6 +124,13 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent)
 	m_view->setCheckable(true);
 	m_view->setChecked(settings.value(QStringLiteral("list/grid"), false).toBool());
 	tools->addWidget(m_view);
+	m_group = new QToolButton(page);
+	m_group->setObjectName(QStringLiteral("deviceGroup"));
+	m_group->setCheckable(true);
+	m_group->setChecked(settings.value(QStringLiteral("list/grouped"), false).toBool());
+	m_group->setAccessibleName(tr("Group by type"));
+	m_group->setToolTip(tr("Group by type: a heading for each kind of device, which a click closes and opens."));
+	tools->addWidget(m_group);
 	layout->addLayout(tools);
 
 	m_list = new DeviceList(page);
@@ -147,8 +158,14 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent)
 		showViewButton();
 		refresh();
 	});
+	connect(m_group, &QToolButton::toggled, this, [this](bool grouped) {
+		QSettings().setValue(QStringLiteral("list/grouped"), grouped);
+		refresh();
+	});
 	connect(Theme::instance(), &Theme::changed, this, &MainWindow::showViewButton);
+	connect(Theme::instance(), &Theme::changed, this, &MainWindow::showGroupButton);
 	showViewButton();
+	showGroupButton();
 	auto *find = new QShortcut(QKeySequence::Find, page);
 	connect(find, &QShortcut::activated, this, [this] {
 		m_search->setFocus();
@@ -191,6 +208,19 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent)
 	buildHelpMenu();
 	buildAppearanceButton();
 	buildTray();
+	// The hosts of ~/.ssh/config follow that file. Its folder is watched, not the file: an
+	// editor that saves replaces the file.
+	if (m_showSshHosts) {
+		const QString folder = QFileInfo(sshConfigPath()).absolutePath();
+		if (QFileInfo(folder).isDir())
+			m_sshWatcher.addPath(folder);
+		auto *settle = new QTimer(this);
+		settle->setSingleShot(true);
+		settle->setInterval(300);
+		connect(&m_sshWatcher, &QFileSystemWatcher::directoryChanged, settle, qOverload<>(&QTimer::start));
+		connect(settle, &QTimer::timeout, this, &MainWindow::findSshHosts);
+		findSshHosts(); // refreshes the list
+	}
 	refresh();
 	// The screens of the open devices, in their rows, now and then.
 	auto *thumbs = new QTimer(this);
@@ -256,10 +286,23 @@ void MainWindow::refresh()
 		return driver ? driver->title : config.driver;
 	};
 	const QStringList words = m_search->text().toCaseFolded().split(QLatin1Char(' '), Qt::SkipEmptyParts);
+	// The saved devices, then the found ones that no saved device stands for.
+	QList<DeviceConfig> all = m_store.devices();
+	const qsizetype savedCount = all.size();
+	for (const DeviceConfig &found : m_store.found()) {
+		const QString host = found.extra.value(QStringLiteral("host")).toString();
+		const bool saved = std::any_of(all.cbegin(), all.cbegin() + savedCount, [&](const DeviceConfig &config) {
+			return config.driver == found.driver && (config.extra.value(QStringLiteral("host")).toString() == host
+				|| config.url.host().compare(host, Qt::CaseInsensitive) == 0);
+		});
+		if (!saved)
+			all.append(found);
+	}
+	const qsizetype foundCount = all.size() - savedCount;
 	QList<DeviceConfig> listed;
-	for (const DeviceConfig &config : m_store.devices()) {
-		const QString all = (config.name + QLatin1Char(' ') + typeOf(config) + QLatin1Char(' ') + config.driver + QLatin1Char(' ') + config.url.host()).toCaseFolded();
-		if (std::all_of(words.cbegin(), words.cend(), [&all](const QString &word) { return all.contains(word); }))
+	for (const DeviceConfig &config : std::as_const(all)) {
+		const QString haystack = (config.name + QLatin1Char(' ') + typeOf(config) + QLatin1Char(' ') + config.driver + QLatin1Char(' ') + config.url.host()).toCaseFolded();
+		if (std::all_of(words.cbegin(), words.cend(), [&haystack](const QString &word) { return haystack.contains(word); }))
 			listed.append(config);
 	}
 	// In the chosen order; what is equal keeps the person's own order.
@@ -281,7 +324,40 @@ void MainWindow::refresh()
 	}
 	m_list->setMovable(order == QLatin1String("custom") && words.isEmpty());
 
+	// Grouped: the kinds in the order the program knows them, each under a heading. A heading
+	// that is closed hides its devices, but not from a search.
+	const bool grouped = m_group->isChecked();
+	if (grouped) {
+		QStringList kinds;
+		for (const DriverRegistry::Driver &driver : registry.drivers())
+			kinds.append(driver.name);
+		const auto place = [&kinds](const DeviceConfig &config) {
+			const qsizetype at = kinds.indexOf(config.driver);
+			return at < 0 ? kinds.size() : at;
+		};
+		std::stable_sort(listed.begin(), listed.end(), [&place](const DeviceConfig &a, const DeviceConfig &b) { return place(a) < place(b); });
+	}
+	QSettings collapsedSettings;
+	QString heading; // the kind whose heading was made last
+	bool hidden = false;
+
 	for (const DeviceConfig &config : std::as_const(listed)) {
+		if (grouped && config.driver != heading) {
+			heading = config.driver;
+			const int members = int(std::count_if(listed.cbegin(), listed.cend(), [&](const DeviceConfig &other) { return other.driver == heading; }));
+			hidden = words.isEmpty() && collapsedSettings.value(QStringLiteral("list/collapsed/") + heading, false).toBool();
+			const QString title = DeviceDelegate::groupTitle(heading);
+			auto *header = new QListWidgetItem(hidden ? tr("%1, %2, closed").arg(title).arg(members) : tr("%1, %2").arg(title).arg(members), m_list);
+			header->setFlags(Qt::ItemIsEnabled);
+			header->setData(DeviceDelegate::StateRole, int(DeviceDelegate::Header));
+			header->setData(DeviceDelegate::TypeRole, heading);
+			header->setData(DeviceDelegate::NameRole, title);
+			header->setData(DeviceDelegate::DetailRole, QString::number(members));
+			header->setData(DeviceDelegate::CollapsedRole, hidden);
+		}
+		if (grouped && hidden)
+			continue;
+		const bool found = m_store.isFound(config.id);
 		QString state;
 		DeviceDelegate::State shown = DeviceDelegate::Idle;
 		if (const Session *session = m_manager.session(config.id)) {
@@ -302,14 +378,20 @@ void MainWindow::refresh()
 			shown = DeviceDelegate::Connected;
 		}
 		// The plain text is what assistive tools and tests read; the card is painted from the rest.
-		auto *item = new QListWidgetItem(
-			QStringLiteral("%1\n%2%3").arg(config.name, config.url.toString(), state.isEmpty() ? QString() : QStringLiteral("   -   ") + state), m_list);
 		const DriverRegistry::Driver *driver = DriverRegistry::instance().driver(config.driver);
+		// Where it is: its address, or the machine it names another way (a host of ~/.ssh/config).
+		const QString where = !config.url.isEmpty() ? config.url.toString(QUrl::RemoveScheme).mid(2)
+			: driver ? config.extra.value(driver->portField).toString() : QString();
+		const QString detail = found ? m_foundDetails.value(config.id)
+			: where.isEmpty() ? (driver ? driver->title : config.driver)
+			: QStringLiteral("%1  ·  %2").arg(where, driver ? driver->title : config.driver);
+		auto *item = new QListWidgetItem(
+			QStringLiteral("%1\n%2%3").arg(config.name, found ? detail : config.url.toString(), state.isEmpty() ? QString() : QStringLiteral("   -   ") + state), m_list);
 		item->setData(DeviceDelegate::IdRole, config.id);
 		item->setData(DeviceDelegate::TypeRole, config.driver);
 		item->setData(DeviceDelegate::NameRole, config.name);
-		item->setData(DeviceDelegate::DetailRole, config.url.isEmpty() ? (driver ? driver->title : config.driver)
-			: QStringLiteral("%1  ·  %2").arg(config.url.toString(QUrl::RemoveScheme).mid(2), driver ? driver->title : config.driver));
+		item->setData(DeviceDelegate::FoundRole, found);
+		item->setData(DeviceDelegate::DetailRole, detail);
 		item->setData(DeviceDelegate::StateRole, int(shown));
 		item->setData(DeviceDelegate::StateTextRole, state);
 		if (config.id == selected)
@@ -317,8 +399,9 @@ void MainWindow::refresh()
 	}
 	updateThumbnails();
 	updateTray();
-	const int count = int(m_store.devices().size());
-	m_subtitle->setText(!count ? tr("None yet") : listed.size() < count ? tr("%1 of %2 shown").arg(listed.size()).arg(count) : tr("%n saved", nullptr, count));
+	const int count = int(all.size());
+	m_subtitle->setText(!count ? tr("None yet") : listed.size() < count ? tr("%1 of %2 shown").arg(listed.size()).arg(count)
+		: foundCount ? tr("%1 saved, %2 from ~/.ssh/config").arg(savedCount).arg(foundCount) : tr("%n saved", nullptr, count));
 	if (m_list->count() == 0) {
 		auto *hint = new QListWidgetItem(count ? tr("No device matches the search.") : tr("No devices yet.\nAdd... enters your first KVM."), m_list);
 		hint->setFlags(Qt::NoItemFlags);
@@ -331,6 +414,49 @@ QString MainWindow::selectedId() const
 {
 	const QListWidgetItem *item = m_list->currentItem();
 	return item ? item->data(DeviceDelegate::IdRole).toString() : QString();
+}
+
+// The hosts the user's SSH configuration names become devices that are found: shown and opened
+// as the saved ones, but kept nowhere. Each is the SSH driver with that host's name, so the
+// file says the rest (address, port, user, keys), as for ssh.
+void MainWindow::findSshHosts()
+{
+	QList<DeviceConfig> found;
+	m_foundDetails.clear();
+	if (m_showSshHosts && m_showSshHosts->isChecked()) {
+		for (const SshConfigHost &host : sshConfigHosts()) {
+			DeviceConfig config;
+			config.id = QStringLiteral("sshconfig:") + host.name;
+			config.name = host.name;
+			config.driver = QStringLiteral("ssh");
+			config.extra.insert(QStringLiteral("host"), host.name);
+			QString where = host.hostName.isEmpty() ? host.name : host.hostName;
+			if (!host.user.isEmpty())
+				where.prepend(host.user + QLatin1Char('@'));
+			if (host.port > 0 && host.port != 22)
+				where += QLatin1Char(':') + QString::number(host.port);
+			m_foundDetails.insert(config.id, QStringLiteral("%1  ·  %2").arg(where, tr("SSH, from ~/.ssh/config")));
+			found.append(config);
+		}
+	}
+	m_store.setFound(found); // tells the list
+}
+
+// The device page, filled in for a found device: saving it there makes it the person's own,
+// with a name, a password or other settings.
+void MainWindow::saveFoundDevice()
+{
+	auto config = m_store.device(selectedId());
+	if (!config || !m_store.isFound(config->id))
+		return;
+	config->id.clear();
+	openDevicePage(*config);
+}
+
+void MainWindow::setCollapsed(const QString &driver, bool collapsed)
+{
+	QSettings().setValue(QStringLiteral("list/collapsed/") + driver, collapsed);
+	refresh();
 }
 
 void MainWindow::updateActions()
@@ -370,7 +496,9 @@ void MainWindow::addDevice()
 
 void MainWindow::editDevice()
 {
-	if (const auto config = m_store.device(selectedId()))
+	if (m_store.isFound(selectedId()))
+		saveFoundDevice();
+	else if (const auto config = m_store.device(selectedId()))
 		openDevicePage(*config);
 }
 
@@ -394,6 +522,13 @@ void MainWindow::openDevicePage(const DeviceConfig &config)
 			if (m_list->item(row)->data(DeviceDelegate::IdRole).toString() == id)
 				m_list->setCurrentRow(row);
 		}
+		// The list was laid out while this page hid it: once it shows again, lay it out anew
+		// and bring the device into view, or it stands alone at the top with nothing under it.
+		QTimer::singleShot(0, m_list, [list = m_list] {
+			list->doItemsLayout();
+			if (list->currentItem())
+				list->scrollToItem(list->currentItem());
+		});
 	});
 	// One action is edited on a page of its own, over this one; it comes back here.
 	connect(page, &DevicePage::actionEditRequested, this, [this, page, isNewDevice = config.id.isEmpty()](int row) {
@@ -520,11 +655,27 @@ void MainWindow::saveOrder()
 {
 	QStringList ids, saved;
 	for (int row = 0; row < m_list->count(); ++row) {
-		if (const QString id = m_list->item(row)->data(DeviceDelegate::IdRole).toString(); !id.isEmpty())
+		if (const QString id = m_list->item(row)->data(DeviceDelegate::IdRole).toString(); !id.isEmpty() && !m_store.isFound(id))
 			ids.append(id);
 	}
 	for (const DeviceConfig &config : m_store.devices())
 		saved.append(config.id);
+	if (m_group->isChecked()) {
+		// A grouped list shows each kind together, and not the devices under a closed heading.
+		// So only the order within each kind is taken from it: the places that kind's shown
+		// devices have in the saved order get them in their new order.
+		QHash<QString, QStringList> shown; // by driver
+		for (const QString &id : std::as_const(ids)) {
+			if (const auto config = m_store.device(id))
+				shown[config->driver].append(id);
+		}
+		QStringList merged;
+		for (const DeviceConfig &config : m_store.devices()) {
+			QStringList &queue = shown[config.driver];
+			merged.append(ids.contains(config.id) && !queue.isEmpty() ? queue.takeFirst() : config.id);
+		}
+		ids = merged;
+	}
 	if (ids != saved && !m_store.reorder(ids))
 		refresh(); // not written: show the order that is
 }
@@ -536,6 +687,11 @@ bool MainWindow::eventFilter(QObject *watched, QEvent *event)
 			// The three dots at the right of a row open its menu.
 			const auto *mouse = static_cast<QMouseEvent *>(event);
 			const QListWidgetItem *item = m_list->itemAt(mouse->position().toPoint());
+			// A heading closes and opens its devices.
+			if (mouse->button() == Qt::LeftButton && item && item->data(DeviceDelegate::StateRole).toInt() == DeviceDelegate::Header) {
+				setCollapsed(item->data(DeviceDelegate::TypeRole).toString(), !item->data(DeviceDelegate::CollapsedRole).toBool());
+				return true;
+			}
 			if (mouse->button() == Qt::LeftButton && item && !item->data(DeviceDelegate::IdRole).toString().isEmpty()
 				&& DeviceDelegate::menuRect(m_list->visualItemRect(item), m_list->isGrid()).contains(mouse->position().toPoint())) {
 				showDeviceMenu(mouse->position().toPoint());
@@ -572,7 +728,7 @@ void MainWindow::storePassword(const QString &deviceId, const QString &deviceNam
 void MainWindow::removeDevice()
 {
 	const auto config = m_store.device(selectedId());
-	if (!config)
+	if (!config || m_store.isFound(config->id))
 		return;
 	const QString id = config->id;
 	m_notice->ask(tr("Remove %1 from the list?").arg(config->name), {
@@ -697,6 +853,8 @@ void MainWindow::showSession(Session *session)
 	m_windows.insert(session->id(), window);
 	connect(window, &SessionWindowBase::configChanged, this, [this](const DeviceConfig &changed) {
 		const QString id = SessionManager::deviceIdOf(changed.id);
+		if (m_store.isFound(id))
+			return; // nothing of it is kept
 		if (id == changed.id) {
 			m_store.save(changed);
 		} else if (auto saved = m_store.device(id)) {
@@ -714,7 +872,7 @@ void MainWindow::showSession(Session *session)
 	// A setting of the device that is changed in its window (the remote screen follows the window).
 	connect(window, &SessionWindowBase::deviceSettingChanged, this, [this](const QString &sessionId, const QString &key, const QString &value) {
 		auto saved = m_store.device(SessionManager::deviceIdOf(sessionId));
-		if (!saved)
+		if (!saved || m_store.isFound(saved->id))
 			return;
 		if (value.isEmpty())
 			saved->extra.remove(key);
@@ -728,11 +886,23 @@ void MainWindow::showSession(Session *session)
 void MainWindow::showDeviceMenu(const QPoint &position)
 {
 	QListWidgetItem *item = m_list->itemAt(position);
+	if (item && item->data(DeviceDelegate::StateRole).toInt() == DeviceDelegate::Header) {
+		showHeaderMenu(position);
+		return;
+	}
 	if (!item || item->data(DeviceDelegate::IdRole).toString().isEmpty())
 		return;
 	m_list->setCurrentItem(item);
 	QMenu menu(this);
 	menu.addAction(tr("Connect"), this, &MainWindow::connectDevice);
+	if (m_store.isFound(selectedId())) {
+		// A host of ~/.ssh/config: it can be made a device of one's own, not changed or removed.
+		menu.addAction(tr("Save as Device..."), this, &MainWindow::saveFoundDevice);
+		menu.addSeparator();
+		menu.addAction(tr("Hide the Hosts of ~/.ssh/config"), this, [this] { m_showSshHosts->setChecked(false); });
+		menu.exec(m_list->viewport()->mapToGlobal(position));
+		return;
+	}
 	menu.addAction(tr("Edit..."), this, &MainWindow::editDevice);
 	if (const auto config = m_store.device(selectedId()); config && !config->actions.isEmpty()) {
 		menu.addSeparator();
@@ -746,6 +916,49 @@ void MainWindow::showDeviceMenu(const QPoint &position)
 	menu.addSeparator();
 	menu.addAction(tr("Remove"), this, &MainWindow::removeDevice);
 	menu.exec(m_list->viewport()->mapToGlobal(position));
+}
+
+void MainWindow::showHeaderMenu(const QPoint &position)
+{
+	const QListWidgetItem *item = m_list->itemAt(position);
+	if (!item)
+		return;
+	const QString driver = item->data(DeviceDelegate::TypeRole).toString();
+	const bool collapsed = item->data(DeviceDelegate::CollapsedRole).toBool();
+	const auto setAll = [this](bool closed) {
+		QSettings settings;
+		for (const DriverRegistry::Driver &known : DriverRegistry::instance().drivers())
+			settings.setValue(QStringLiteral("list/collapsed/") + known.name, closed);
+		refresh();
+	};
+	QMenu menu(this);
+	menu.addAction(collapsed ? tr("Open") : tr("Close"), this, [this, driver, collapsed] { setCollapsed(driver, !collapsed); });
+	menu.addAction(tr("Close All"), this, [setAll] { setAll(true); });
+	menu.addAction(tr("Open All"), this, [setAll] { setAll(false); });
+	if (driver == QLatin1String("ssh") && m_showSshHosts) {
+		menu.addSeparator();
+		menu.addAction(m_showSshHosts);
+	}
+	menu.exec(m_list->viewport()->mapToGlobal(position));
+}
+
+// The button that groups the list: a heading's arrow and line over two rows.
+void MainWindow::showGroupButton()
+{
+	const qreal ratio = devicePixelRatioF();
+	QPixmap picture(QSize(16, 16) * ratio);
+	picture.setDevicePixelRatio(ratio);
+	picture.fill(Qt::transparent);
+	{
+		QPainter painter(&picture);
+		painter.setRenderHint(QPainter::Antialiasing);
+		painter.setPen(QPen(Theme::instance()->colours().secondary, 1.5, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+		painter.drawPolyline(QPolygonF({QPointF(2, 3), QPointF(4.2, 5.2), QPointF(6.4, 3)}));
+		painter.drawLine(QPointF(9, 4), QPointF(14, 4));
+		painter.drawLine(QPointF(5, 9), QPointF(14, 9));
+		painter.drawLine(QPointF(5, 13), QPointF(14, 13));
+	}
+	m_group->setIcon(QIcon(picture));
 }
 
 // One button in the status line for the appearance: its picture says which of the three it is
@@ -830,6 +1043,18 @@ void MainWindow::buildToolsMenu()
 			}},
 		});
 	});
+	// Only where this build can open them.
+	if (DriverRegistry::instance().driver(QStringLiteral("ssh"))) {
+		tools->addSeparator();
+		m_showSshHosts = tools->addAction(tr("Show the Hosts of ~/.ssh/config"));
+		m_showSshHosts->setObjectName(QStringLiteral("showSshHosts"));
+		m_showSshHosts->setCheckable(true);
+		m_showSshHosts->setChecked(QSettings().value(QStringLiteral("list/sshConfig"), true).toBool());
+		connect(m_showSshHosts, &QAction::toggled, this, [this](bool on) {
+			QSettings().setValue(QStringLiteral("list/sshConfig"), on);
+			findSshHosts();
+		});
+	}
 }
 
 void MainWindow::buildHelpMenu()

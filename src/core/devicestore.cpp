@@ -48,7 +48,22 @@ std::optional<DeviceConfig> DeviceStore::device(const QString &id) const
 		if (config.id == id)
 			return config;
 	}
+	for (const DeviceConfig &config : m_found) {
+		if (config.id == id)
+			return config;
+	}
 	return std::nullopt;
+}
+
+void DeviceStore::setFound(const QList<DeviceConfig> &found)
+{
+	m_found = found;
+	emit changed();
+}
+
+bool DeviceStore::isFound(const QString &id) const
+{
+	return std::any_of(m_found.cbegin(), m_found.cend(), [&id](const DeviceConfig &config) { return config.id == id; });
 }
 
 void DeviceStore::load()
@@ -144,6 +159,8 @@ QString DeviceStore::save(DeviceConfig config)
 {
 	if (config.id.isEmpty())
 		config.id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+	if (isFound(config.id))
+		return {}; // not ours to keep
 	config.password.clear(); // never kept here
 	bool replaced = false;
 	for (DeviceConfig &existing : m_devices) {

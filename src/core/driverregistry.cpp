@@ -119,9 +119,11 @@ void registerBuiltinDrivers()
 #ifdef KVMUX_HAVE_SSH
 	DriverRegistry::instance().add({QStringLiteral("ssh"), QStringLiteral("SSH (a shell as text)"),
 		[](const DeviceConfig &config, QObject *parent) -> Device * { return new SshDevice(config, parent); },
-		QStringLiteral("ssh://server.example, or empty for the hosts of ~/.ssh/config"), QString(),
+		QStringLiteral("ssh://server.example"), QString(),
 		QStringLiteral("Empty: as ~/.ssh/config says, or your name on this computer"),
-		{{QStringLiteral("key"), QStringLiteral("Key file"),
+		{{QStringLiteral("host"), QStringLiteral("Host in ~/.ssh/config"),
+			QStringLiteral("A host's name in that file, in place of an address")},
+		 {QStringLiteral("key"), QStringLiteral("Key file"),
 			QStringLiteral("A private key. Empty: the keys ssh would use; the password is also tried as a key's passphrase")},
 		 {QStringLiteral("config"), QStringLiteral("~/.ssh/config"),
 			QStringLiteral("A host's name, port, user, keys and jump hosts come from there, as for ssh"),

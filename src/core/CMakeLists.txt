@@ -27,6 +27,7 @@ qt_add_library(kvmux_core STATIC
 	drivers/glkvm/glkvmdevice.h drivers/glkvm/glkvmdevice.cpp
 	drivers/proxmox/proxmoxdevice.h drivers/proxmox/proxmoxdevice.cpp
 	drivers/vnc/vncdevice.h drivers/vnc/vncdevice.cpp
+	drivers/ssh/sshconfig.h drivers/ssh/sshconfig.cpp
 	drivers/spice/spicedevice.h drivers/spice/spicedevice.cpp
 	spice/spiceclient.h spice/spiceclient.cpp
 	spice/spiceimage.h spice/spiceimage.cpp
@@ -42,7 +43,7 @@ if(KVMUX_HAVE_RDP)
 	target_link_libraries(kvmux_core PRIVATE kvmux::freerdp)
 endif()
 if(KVMUX_HAVE_SSH)
-	target_sources(kvmux_core PRIVATE drivers/ssh/sshdevice.h drivers/ssh/sshdevice.cpp drivers/ssh/sshconfig.h drivers/ssh/sshconfig.cpp)
+	target_sources(kvmux_core PRIVATE drivers/ssh/sshdevice.h drivers/ssh/sshdevice.cpp)
 	target_compile_definitions(kvmux_core PRIVATE KVMUX_HAVE_SSH)
 	target_link_libraries(kvmux_core PRIVATE kvmux::libssh)
 endif()

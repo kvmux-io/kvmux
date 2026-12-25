@@ -301,13 +301,18 @@ DeviceConfig DevicePage::draft() const
 	config.driver = m_driver->currentData().toString();
 	const DriverRegistry::Driver *driver = DriverRegistry::instance().driver(config.driver);
 	config.name = !m_name->text().trimmed().isEmpty() ? m_name->text().trimmed()
-		: url.host().isEmpty() && driver ? driver->noAddressName : url.host();
+		: !url.host().isEmpty() ? url.host() : QString();
 	config.user = m_user->text().trimmed();
 	config.extra.clear();
 	for (auto field = m_fields.cbegin(); field != m_fields.cend(); ++field) {
 		if (const QString value = fieldValue(field.value()); !value.isEmpty())
 			config.extra.insert(field.key(), value);
 	}
+	// Without a name and an address: the machine it names (a host of ~/.ssh/config).
+	if (config.name.isEmpty() && driver)
+		config.name = config.extra.value(driver->portField).toString();
+	if (config.name.isEmpty() && driver)
+		config.name = driver->noAddressName;
 	return config;
 }
 
@@ -333,9 +338,13 @@ bool DevicePage::save()
 {
 	const QUrl url = addressOf(m_url->text(), m_driver->currentData().toString());
 	const DriverRegistry::Driver *driver = DriverRegistry::instance().driver(m_driver->currentData().toString());
-	const bool noAddress = m_url->text().trimmed().isEmpty() && driver && driver->addressOptional;
+	// A device may do without an address when it names its machine another way (SSH: a host
+	// of ~/.ssh/config).
+	QWidget *named = driver && driver->addressOptional ? m_fields.value(driver->portField) : nullptr;
+	const bool noAddress = m_url->text().trimmed().isEmpty() && named && !fieldValue(named).isEmpty();
 	if (!noAddress && (!url.isValid() || url.host().isEmpty())) {
-		NoticeBar::warn(this, tr("Enter the device's address, for example %1.").arg(m_url->placeholderText()));
+		NoticeBar::warn(this, named ? tr("Enter the device's address, for example %1, or fill in \"%2\".").arg(m_url->placeholderText(), driver->fields.first().label)
+			: tr("Enter the device's address, for example %1.").arg(m_url->placeholderText()));
 		m_url->setFocus();
 		return false;
 	}
