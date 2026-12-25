@@ -1,0 +1,12 @@
+FFmpeg
+Copyright (c) the FFmpeg developers.
+https://ffmpeg.org
+
+kvmux uses an LGPL build of FFmpeg (configured without --enable-gpl and without
+--enable-nonfree) and links to it dynamically: its libraries are files of their own beside
+the program, and can be replaced by other builds of the same FFmpeg version.
+
+The licence: LGPL-2.1.txt (FFmpeg is under version 2.1 or any later version).
+FFmpeg's sources: https://ffmpeg.org/releases/
+The version and the configure options of the build that kvmux ships are in
+scripts/ci-build-ffmpeg.sh of kvmux's sources.

@@ -23,6 +23,10 @@
   FFmpeg, both linked dynamically, and no dependency under the GPL. The allowed Qt modules are listed in the top `CMakeLists.txt`, and nowhere else;
   check a module's licence before adding it there.
 
+- A library that ends up in a build needs its copyright notice and licence text in `licenses/`,
+  a row in `licenses/README.md`, `NOTICE` and the About page's list, and a rule in
+  `scripts/check-licenses.py`, which fails a build that holds a library without its text.
+
 ## Qt version
 
 - Qt 6.12 or later. The build refuses older versions.

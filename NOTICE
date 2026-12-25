@@ -8,12 +8,17 @@ Its builds use these libraries, each under its own licence:
 - FFmpeg (an LGPL-2.1-or-later build), linked dynamically
 - QtKeychain (BSD-3-Clause)
 - zlib (Zlib)
+- ICU (Unicode-3.0), with Qt on Linux
 - libvterm (MIT), Copyright (c) 2008 Paul Evans
 - FreeRDP (Apache-2.0), in builds with the RDP driver, and with it OpenSSL (Apache-2.0)
   and, on Windows, cJSON (MIT)
 - libssh (LGPL-2.1), linked dynamically, in builds with the SSH driver
 - libdatachannel (MPL-2.0), in builds with sound from KVMs, and with it libjuice (MPL-2.0),
   libSRTP (BSD-3-Clause), usrsctp (BSD-3-Clause) and plog (MIT)
+
+The folder "licenses" has each library's copyright notice and the full text of its licence
+(licenses/README.md); a build of kvmux has that folder too, and the program shows the texts
+in About.
 
 The device list shows the marks of Proxmox, GL.iNet and Windows to say what kind of device a
 row is. Their outlines come from Simple Icons (CC0-1.0) or are drawn here. The marks are

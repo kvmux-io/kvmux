@@ -1,0 +1,5 @@
+libjuice
+Copyright (c) 2020-2025 Paul-Louis Ageneau and contributors.
+https://github.com/paullouisageneau/libjuice
+
+Licensed under the Mozilla Public License 2.0: MPL-2.0.txt.

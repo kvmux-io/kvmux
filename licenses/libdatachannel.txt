@@ -1,0 +1,6 @@
+libdatachannel
+Copyright (c) 2019-2025 Paul-Louis Ageneau and contributors.
+https://libdatachannel.org
+
+Licensed under the Mozilla Public License 2.0: MPL-2.0.txt.
+Its sources: https://github.com/paullouisageneau/libdatachannel

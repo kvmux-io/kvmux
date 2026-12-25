@@ -95,11 +95,35 @@ while :; do
 			esac
 			if [ -e "$app/usr/lib/$name" ] || grep -qxF "$name" "$work/system-libraries"; then continue; fi
 			cp -L "$path" "$app/usr/lib/$name"
+			printf '%s %s\n' "$name" "$path" >> "$work/copied"
 			added=1
 		done < <(LD_LIBRARY_PATH="$app/usr/lib:$qt/lib" ldd "$file" 2> /dev/null | grep '=>')
 	done < <(find "$app/usr" -type f \( -name '*.so' -o -name '*.so.*' -o -path '*/usr/bin/kvmux*' \))
 	[ $added = 1 ] || break
 done
+# A library that came from the system brings its package's copyright file along
+# (licenses/README.md). One from Qt's kit or from the libraries built for kvmux has its text
+# in the licence folder already, which scripts/check-licenses.py makes sure of at the end.
+licenses=$app/usr/share/licenses/kvmux
+mkdir -p "$licenses/system"
+: > "$licenses/system/INDEX"
+touch "$work/copied"
+while read -r name path; do
+	real=$(realpath "$path")
+	case "$real" in
+	"$qt"/* | "$HOME"/*) continue ;;
+	esac
+	package=$(dpkg -S "$real" 2> /dev/null | head -n 1 | cut -d: -f1) || true
+	if [ -z "$package" ]; then # a system where /lib is /usr/lib knows the file under one of the two
+		package=$(dpkg -S "${real#/usr}" 2> /dev/null | head -n 1 | cut -d: -f1) || true
+	fi
+	if [ -z "$package" ] || [ ! -e "/usr/share/doc/$package/copyright" ]; then
+		echo "ci-make-appimage.sh: no copyright file for $name ($real)"; exit 1
+	fi
+	cp -L "/usr/share/doc/$package/copyright" "$licenses/system/$package.txt"
+	printf '%s %s\n' "$name" "$package" >> "$licenses/system/INDEX"
+done < "$work/copied"
+
 # The copied libraries find each other beside themselves.
 if command -v patchelf > /dev/null; then
 	find "$app/usr/lib" -maxdepth 1 -type f -name '*.so*' -exec patchelf --set-rpath '$ORIGIN' {} \;
@@ -126,6 +150,8 @@ chmod +x "$app/AppRun"
 cp "$app/usr/share/applications/io.kvmux.kvmux.desktop" "$app/"
 cp "$app/usr/share/icons/hicolor/256x256/apps/kvmux.png" "$app/kvmux.png"
 ln -s kvmux.png "$app/.DirIcon"
+
+python3 "$source/scripts/check-licenses.py" "$app" "$licenses"
 
 mkdir -p "$(dirname "$out")"
 ARCH=$arch "$work/appimagetool" --appimage-extract-and-run --no-appstream --runtime-file "$work/runtime" "$app" "$out"

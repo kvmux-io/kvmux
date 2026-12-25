@@ -1,0 +1,12 @@
+libssh
+Copyright (c) Aris Adamantiadis, Andreas Schneider and the libssh contributors.
+https://www.libssh.org
+
+kvmux uses libssh under the GNU Lesser General Public License, version 2.1, and links to it
+dynamically: the library is a file of its own beside the program, and can be replaced by
+another build of the same libssh version.
+
+The licence: LGPL-2.1.txt.
+libssh's sources: https://www.libssh.org/files/
+The version and the options of the build that kvmux ships are in scripts/ci-build-libssh.sh
+and packaging/vcpkg of kvmux's sources.

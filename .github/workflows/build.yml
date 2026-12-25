@@ -185,6 +185,9 @@ jobs:
         run: |
           build\windows-msvc\bin\kvmux-cli.exe devices
           Get-ChildItem build\windows-msvc\bin\*.dll | Select-Object Name, Length
+      # Every library in the build has its licence text in the build (licenses/README.md).
+      - name: Licence texts
+        run: python scripts/check-licenses.py build\windows-msvc\bin
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: kvmux-windows-${{ matrix.arch }}
@@ -352,6 +355,8 @@ jobs:
           newer=$(find "$app" -type f \( -name '*.dylib' -o -perm +111 \) -exec vtool -show-build {} + 2>/dev/null \
             | awk '/minos/ && $2 + 0 > 14.4 {print}')
           if [ -n "$newer" ]; then echo "A part of the app needs a newer macOS: $newer"; exit 1; fi
+          # Every library in the app has its licence text in the app (licenses/README.md).
+          python3 scripts/check-licenses.py "$app"
           codesign --force --deep --sign - "$app"
           # And it must run with the libraries inside it, so the built ones step aside for the try.
           mv "$HOME/deps" "$HOME/deps.aside"

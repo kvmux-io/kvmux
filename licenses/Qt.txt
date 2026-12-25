@@ -1,0 +1,12 @@
+Qt
+Copyright (C) The Qt Company Ltd. and other contributors.
+https://www.qt.io
+
+kvmux uses Qt under the GNU Lesser General Public License, version 3, and links to it
+dynamically: Qt's libraries are files of their own beside the program, and can be replaced
+by other builds of the same Qt version.
+
+The licence: LGPL-3.0.txt, which adds to GPL-3.0.txt.
+Qt's sources: https://download.qt.io/official_releases/qt/
+Qt itself holds code of others; their licences are listed at
+https://doc.qt.io/qt-6/licenses-used-in-qt.html

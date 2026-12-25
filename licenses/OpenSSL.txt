@@ -1,0 +1,6 @@
+OpenSSL
+Copyright (c) 1998-2025 The OpenSSL Project Authors.
+Copyright (c) 1995-1998 Eric A. Young, Tim J. Hudson.
+https://www.openssl.org
+
+Licensed under the Apache License 2.0: Apache-2.0.txt.

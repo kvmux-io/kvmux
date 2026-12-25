@@ -4,7 +4,12 @@
 #include "brand.h"
 #include "theme.h"
 
+#include <QComboBox>
 #include <QCoreApplication>
+#include <QDir>
+#include <QFile>
+#include <QFontDatabase>
+#include <QPlainTextEdit>
 #include <QLabel>
 #include <QPainter>
 #include <QPainterPath>
@@ -23,6 +28,7 @@ const Library kLibraries[] = {
 	{"FFmpeg", "https://ffmpeg.org", "LGPL-2.1-or-later", "linked dynamically"},
 	{"QtKeychain", "https://github.com/frankosterfeld/qtkeychain", "BSD-3-Clause", ""},
 	{"zlib", "https://zlib.net", "Zlib", ""},
+	{"ICU", "https://icu.unicode.org", "Unicode-3.0", "with Qt on Linux"},
 	{"libvterm", "https://www.leonerd.org.uk/code/libvterm/", "MIT", "the screen of text consoles"},
 	{"libssh", "https://www.libssh.org", "LGPL-2.1", "in builds with SSH"},
 	{"FreeRDP", "https://www.freerdp.com", "Apache-2.0", "in builds with Windows Remote Desktop"},
@@ -77,9 +83,41 @@ AboutPage::AboutPage(QWidget *parent) : EditPage(tr("About kvmux"), tr("Devices"
 	m_text->setOpenExternalLinks(true);
 	m_text->setTextInteractionFlags(Qt::TextBrowserInteraction);
 	body()->addWidget(m_text);
+
+	// The full texts, which ship in the program: kvmux's own first, then those of the libraries.
+	auto *heading = new QLabel(QStringLiteral("<b>%1</b>").arg(tr("License texts").toHtmlEscaped()), this);
+	body()->addWidget(heading);
+	m_license = new QComboBox(this);
+	m_license->setObjectName(QStringLiteral("licenseChoice"));
+	m_license->setAccessibleName(tr("License texts"));
+	m_license->addItem(tr("kvmux (Apache License 2.0)"), QStringLiteral(":/licenses/kvmux.txt"));
+	m_license->addItem(tr("kvmux: notices"), QStringLiteral(":/licenses/kvmux-NOTICE.txt"));
+	QDir texts(QStringLiteral(":/licenses"));
+	const QStringList files = texts.entryList({QStringLiteral("*.txt")}, QDir::Files, QDir::Name | QDir::IgnoreCase);
+	for (const QString &file : files) {
+		if (!file.startsWith(QLatin1String("kvmux")))
+			m_license->addItem(QString(file).chopped(4).replace(QLatin1Char('-'), QLatin1Char(' ')), texts.filePath(file));
+	}
+	body()->addWidget(m_license, 0, Qt::AlignLeft);
+	m_licenseText = new QPlainTextEdit(this);
+	m_licenseText->setObjectName(QStringLiteral("licenseText"));
+	m_licenseText->setAccessibleName(tr("The chosen license text"));
+	m_licenseText->setReadOnly(true);
+	m_licenseText->setLineWrapMode(QPlainTextEdit::WidgetWidth);
+	m_licenseText->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
+	m_licenseText->setMinimumHeight(320);
+	body()->addWidget(m_licenseText);
+	connect(m_license, &QComboBox::currentIndexChanged, this, &AboutPage::showLicense);
+	showLicense();
 	body()->addStretch(1);
 	connect(Theme::instance(), &Theme::changed, this, &AboutPage::showText);
 	showText();
+}
+
+void AboutPage::showLicense()
+{
+	QFile file(m_license->currentData().toString());
+	m_licenseText->setPlainText(file.open(QIODevice::ReadOnly) ? QString::fromUtf8(file.readAll()) : QString());
 }
 
 void AboutPage::showText()
@@ -95,7 +133,7 @@ void AboutPage::showText()
 	QString html;
 	html += QStringLiteral("<p><b>kvmux %1</b><br><span style=\"%2\">%3</span></p>")
 		.arg(QCoreApplication::applicationVersion().toHtmlEscaped(), quiet,
-			tr("One program for the consoles of many machines: IP KVMs, Proxmox VE guests, VNC servers and Windows Remote Desktop. Built with Qt %1.").arg(QString::fromLatin1(qVersion())).toHtmlEscaped());
+			tr("One program for the consoles of many machines: IP KVMs, Proxmox VE guests, VNC and SPICE servers, Windows Remote Desktop and SSH shells. Built with Qt %1.").arg(QString::fromLatin1(qVersion())).toHtmlEscaped());
 	html += QStringLiteral("<p>%1 %2<br>%3 %4</p>")
 		.arg(tr("Website:").toHtmlEscaped(), link(website, QString(website).remove(QStringLiteral("https://"))),
 			tr("Source and issues:").toHtmlEscaped(), link(Brand::sourceAddress(), QString(Brand::sourceAddress()).remove(QStringLiteral("https://"))));

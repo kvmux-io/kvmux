@@ -74,7 +74,27 @@ set_source_files_properties(${tagline} PROPERTIES QT_RESOURCE_ALIAS about/many-m
 list(APPEND brand_files ${tagline})
 qt_add_resources(kvmux "brand" PREFIX "/brand" FILES ${brand_files})
 
+# The licence texts of kvmux and of what it is built from (licenses/README.md): in the program,
+# for its About page, and as files in every build.
+file(GLOB license_files CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/licenses/*.txt)
+set(own_license ${CMAKE_SOURCE_DIR}/LICENSE)
+set(own_notice ${CMAKE_SOURCE_DIR}/NOTICE)
+set_source_files_properties(${own_license} PROPERTIES QT_RESOURCE_ALIAS kvmux.txt)
+set_source_files_properties(${own_notice} PROPERTIES QT_RESOURCE_ALIAS kvmux-NOTICE.txt)
+qt_add_resources(kvmux "licenses" PREFIX "/licenses" BASE ${CMAKE_SOURCE_DIR}/licenses FILES ${license_files} ${own_license} ${own_notice})
+set(license_package_files ${license_files} ${CMAKE_SOURCE_DIR}/licenses/README.md ${own_license} ${own_notice})
+
 kvmux_windows_resources(kvmux "kvmux")
+if(WIN32)
+	# Beside the programs, where the installer and the build's archive take them from.
+	add_custom_command(TARGET kvmux POST_BUILD
+		COMMAND ${CMAKE_COMMAND} -E make_directory $<TARGET_FILE_DIR:kvmux>/licenses
+		COMMAND ${CMAKE_COMMAND} -E copy_if_different ${license_package_files} $<TARGET_FILE_DIR:kvmux>/licenses
+		VERBATIM)
+elseif(APPLE)
+	target_sources(kvmux PRIVATE ${license_package_files})
+	set_source_files_properties(${license_package_files} PROPERTIES MACOSX_PACKAGE_LOCATION Resources/licenses HEADER_FILE_ONLY TRUE)
+endif()
 if(APPLE)
 	set(icns ${CMAKE_SOURCE_DIR}/branding/macos/kvmux.icns)
 	target_sources(kvmux PRIVATE ${icns})
@@ -85,5 +105,6 @@ elseif(UNIX)
 	install(TARGETS kvmux RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 	install(FILES ${CMAKE_SOURCE_DIR}/packaging/linux/io.kvmux.kvmux.desktop DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
 	install(DIRECTORY ${CMAKE_SOURCE_DIR}/branding/linux/hicolor DESTINATION ${CMAKE_INSTALL_DATADIR}/icons)
+	install(FILES ${license_package_files} DESTINATION ${CMAKE_INSTALL_DATADIR}/licenses/kvmux)
 endif()
 kvmux_deploy_runtime(kvmux)

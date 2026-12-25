@@ -1,0 +1,6 @@
+Simple Icons
+https://simpleicons.org
+
+The outlines of the Proxmox and GL.iNet marks in the device list come from Simple Icons,
+which gives its icon data to the public domain: CC0-1.0.txt. The marks themselves are
+trademarks of their owners.

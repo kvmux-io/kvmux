@@ -362,6 +362,8 @@ A device whose picture has no mouse pointer in it sends the pointer's shape with
 
 kvmux is under the Apache License 2.0: see `LICENSE` and `NOTICE`.
 
+The folder `licenses` has the copyright notice and the full licence text of every library a build holds, and says how the libraries under the LGPL can be replaced (`licenses/README.md`). Every build has that folder inside, and the program shows the texts in About. `scripts/check-licenses.py` fails a build that holds a library without its text.
+
 The libraries it uses keep their own licences, and that sets a rule for the code: only Qt
 modules that the open-source edition offers under the LGPL, and an LGPL build of FFmpeg, both
 linked dynamically. The allowed Qt modules are listed in the top `CMakeLists.txt`.
